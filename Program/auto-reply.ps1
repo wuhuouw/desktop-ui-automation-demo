@@ -414,7 +414,7 @@ function Get-WindowElement {
         }
     }
 
-    throw ('未找到标题匹配“{0}”的 Edge 窗口。请先打开页面并取消最小化。' -f $TitleLike)
+    throw ('未找到标题匹配“{0}”的浏览器窗口。请先打开页面并取消最小化。' -f $TitleLike)
 }
 
 function Get-RecognizerWindowElement {
@@ -510,7 +510,7 @@ function Get-TargetWindowElement {
         return $fallback
     }
 
-    throw '未找到可用的目标网页窗口。请先打开任意 Edge 网页。'
+    throw '未找到可用的目标网页窗口。请先打开任意浏览器网页。'
 }
 
 function Navigate-TargetTopic {
@@ -719,7 +719,7 @@ function Save-CaptchaImage {
     $windowDc = $windowGraphics.GetHdc()
     try {
         if (-not [DesktopNative]::PrintWindow($windowHandle, $windowDc, 2)) {
-            throw 'Edge 窗口绘制失败。'
+            throw '目标窗口绘制失败。'
         }
     }
     finally {
