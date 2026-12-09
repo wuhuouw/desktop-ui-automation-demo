@@ -1,0 +1,67 @@
+自动回复工具 · 使用说明
+
+一、文件结构
+
+根目录
+├─ 启动自动回复.cmd
+├─ 编辑配置和评论.cmd
+├─ 测试识图功能.cmd
+├─ 重置发送进度.cmd
+├─ 使用说明.txt
+├─ Program
+│  └─ auto-reply.ps1
+├─ Config
+│  ├─ config.json
+│  └─ comments.txt
+└─ Records
+   ├─ progress.json
+   └─ reply.log
+
+二、首次使用
+
+1. 打开目标网页并完成登录。
+2. 打开识图 AI 窗口并完成登录。
+3. 双击“编辑配置和评论.cmd”。
+4. 在 comments.txt 中按一行一条填写评论，每条 15–25 字。
+5. 在 config.json 中设置 StartNumber 和 EndNumber。
+6. 保存并关闭两个文件。
+7. 双击“测试识图功能.cmd”，确认验证码识别正常。
+8. 双击“启动自动回复.cmd”正式运行。
+
+三、运行时输入
+
+程序启动后会询问：
+- 目标话题网址。
+- 识图 AI 窗口标题中的关键词。
+
+这些输入仅用于当前运行，不会写入配置文件。
+
+四、断点续发
+
+- 每成功发布一条，程序更新 Records/progress.json。
+- 中断后重新运行，会从下一条未发送内容继续。
+- 更换网址或修改评论后，会自动视为新任务。
+- 如需从 config.json 的 StartNumber 重新开始，双击“重置发送进度.cmd”。
+
+五、重试规则
+
+- 成功一条后等待 60 秒再发送下一条。
+- 失败后等待 60 秒重新识别并重试。
+- 成功一次会将连续失败次数清零。
+- 连续失败达到 50 次时停止。
+
+六、识图适配
+
+- RecognizerWindowTitleLike 留空时，运行中询问窗口标题关键词。
+- RecognizerInputAutomationId 留空时，自动查找窗口底部的输入框。
+- 自动定位失败时，可通过 RecognizerInputXPercent 和 RecognizerInputYPercent 调整点击位置。
+- RecognizerSendAutomationId 留空时，使用 Enter 发送。
+- RecognizerSendDelayMilliseconds 控制图片粘贴后的等待时间，默认 3000 毫秒。
+- RecognizerTimeoutSeconds 控制等待识别结果的时间，默认 120 秒。
+
+七、隐私与停止
+
+- 程序不预存平台网址、账号信息或 AI 厂商默认值。
+- progress.json 只保存任务哈希和下一条编号，不保存网址明文。
+- 运行时不要移动鼠标或操作键盘。
+- 在黑色命令窗口中按 Ctrl+C 可停止。

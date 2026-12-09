@@ -1,0 +1,15 @@
+{
+  "TopicUrl": "",
+  "StartNumber": 1,
+  "EndNumber": 50,
+  "IntervalSeconds": 60,
+  "FailedAttemptDelaySeconds": 60,
+  "MaxConsecutiveFailures": 50,
+  "RecognizerTimeoutSeconds": 120,
+  "RecognizerWindowTitleLike": "",
+  "RecognizerInputAutomationId": "",
+  "RecognizerSendAutomationId": "",
+  "RecognizerInputXPercent": 50,
+  "RecognizerInputYPercent": 88,
+  "RecognizerSendDelayMilliseconds": 3000
+}
