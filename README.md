@@ -1,36 +1,53 @@
-# 自动回复流程工具
+# Desktop UI Automation Demo
 
-本项目是一个基于桌面 UI 自动化的技术学习示例，用于演示窗口定位、图片裁切、进程间剪贴板交互、结果读取、失败重试和断点续发等基础流程。
+Version 2
+
+This project is a Windows desktop UI automation example for learning and
+technical experimentation. It demonstrates window discovery, image capture,
+inter-process clipboard exchange, UI Automation-based result reading, retry
+handling, randomized pacing, and resumable progress.
 
 > [!IMPORTANT]
-> **本项目仅供学习、研究与技术交流使用。**
+> **This project is provided for learning, research, and technical exchange only.**
 >
-> 使用者应确保其对目标页面的操作已获得明确授权，并严格遵守适用法律法规、网站规则及服务条款。严禁将本项目用于未授权访问、绕过访问控制、刷量、欺诈、骚扰、垃圾信息发布或其他违法违规用途。因不当使用产生的一切后果由使用者自行承担。
+> Users must have explicit authorization to operate on the target page and must
+> comply with all applicable laws, platform rules, and terms of service. Do not
+> use this project for unauthorized access, access-control bypass, spam,
+> fraud, harassment, or any other unlawful activity. Users are solely
+> responsible for their actions and any consequences.
 
-## 功能
+## Features
 
-- 从当前已登录的浏览器页面读取图形验证码区域。
-- 使用可配置的识图窗口识别四位验证码。
-- 自动填写并提交预先编辑的评论。
-- 支持失败后延时重试。
-- 支持断点续发，不重复发送已成功的内容。
-- 不预置网址、账号、厂商名称或示例评论。
+- Capture the graphical CAPTCHA region from an already logged-in browser page.
+- Send the captured image to a configurable recognizer window.
+- Fill and submit pre-edited comments through desktop UI automation.
+- Retry failed attempts with configurable delay ranges.
+- Randomize delays between successful submissions and after failures.
+- Move the cursor within the target page during idle waits without clicking.
+- Scroll the target page up or down during idle waits without clicking.
+- Inject simulated click failures for isolated retry testing.
+- Validate target windows, foreground state, and click coordinates before input.
+- Resume from saved progress and stop on uncertain submission outcomes.
+- Keep page selectors and layout offsets configurable.
 
-## 环境要求
+## Requirements
 
-- 受支持的桌面操作系统
-- 系统内置 PowerShell 5.1 或更高版本
-- 一个已登录的目标网页窗口
-- 一个已登录的识图窗口
+- A supported Windows desktop environment.
+- Windows PowerShell 5.1 or later.
+- A logged-in target browser window.
+- A logged-in recognizer window.
 
-## 目录结构
+## Project layout
 
 ```text
 自动回复工具/
 ├─ 启动自动回复.cmd
 ├─ 测试识图功能.cmd
+├─ 测试点击失败重试.cmd
 ├─ 编辑配置和评论.cmd
 ├─ 重置发送进度.cmd
+├─ 确认上次已发布.cmd
+├─ 确认上次未发布.cmd
 ├─ 使用说明.txt
 ├─ README.md
 ├─ Program/
@@ -44,50 +61,135 @@
    └─ reply.log
 ```
 
-`progress.json` 和 `reply.log` 是运行时生成的本地文件，不应提交到代码仓库。
+`progress.json` and `reply.log` are local runtime files and should not be
+committed to source control.
 
-## 快速开始
+## Quick start
 
-1. 打开目标网页窗口并完成登录。
-2. 打开识图窗口并完成登录。
-3. 双击 `编辑配置和评论.cmd`。
-4. 在 `comments.txt` 中按一行一条填写评论。
-5. 在 `config.json` 中设置起止条数和等待时间。
-6. 保存文件。
-7. 双击 `测试识图功能.cmd` 验证识别流程。
-8. 测试成功后双击 `启动自动回复.cmd`。
+1. Open and sign in to the target browser page.
+2. Open and sign in to the recognizer window.
+3. Double-click `编辑配置和评论.cmd`.
+4. Review the comments in `comments.txt`.
+5. Review the start/end range and timing settings in `config.json`.
+6. Save the files.
+7. Run `测试识图功能.cmd` to verify CAPTCHA recognition.
+8. Run `测试点击失败重试.cmd` to verify simulated failure recovery.
+9. Run `启动自动回复.cmd`.
+10. Enter the target URL and a stable keyword from the recognizer window title.
 
-## 配置说明
+Keep both windows open, signed in, and unminimized. Do not move the mouse or
+use the keyboard while the workflow is interacting with the browser.
 
-| 字段 | 说明 |
+## Configuration
+
+| Field | Description |
 | --- | --- |
-| `TopicUrl` | 目标页面地址；建议留空，运行时输入 |
-| `StartNumber` | 起始评论编号 |
-| `EndNumber` | 结束评论编号 |
-| `IntervalSeconds` | 成功发送后的间隔秒数 |
-| `FailedAttemptDelaySeconds` | 失败后的重试间隔秒数 |
-| `MaxConsecutiveFailures` | 最大连续失败次数 |
-| `RecognizerTimeoutSeconds` | 等待识别结果的最长时间 |
-| `RecognizerWindowTitleLike` | 识图窗口标题关键词 |
-| `RecognizerInputAutomationId` | 输入框自动化 ID，可选 |
-| `RecognizerSendAutomationId` | 发送按钮自动化 ID，可选 |
-| `RecognizerInputXPercent` | 输入框备用横坐标百分比 |
-| `RecognizerInputYPercent` | 输入框备用纵坐标百分比 |
-| `RecognizerSendDelayMilliseconds` | 粘贴图片后发送前的等待毫秒数 |
+| `TopicUrl` | Target page URL; leave empty to prompt at runtime |
+| `StartNumber` | First configured comment number |
+| `EndNumber` | Last configured comment number |
+| `IntervalSeconds` | Legacy fixed success delay; used only when random interval fields are missing |
+| `IntervalMinSeconds` | Minimum randomized delay after a successful submission |
+| `IntervalMaxSeconds` | Maximum randomized delay after a successful submission |
+| `FailedAttemptDelaySeconds` | Legacy fixed failure delay; used only when random interval fields are missing |
+| `FailedDelayMinSeconds` | Minimum randomized retry delay after a failure |
+| `FailedDelayMaxSeconds` | Maximum randomized retry delay after a failure |
+| `MaxConsecutiveFailures` | Maximum number of consecutive failed attempts |
+| `RandomSeed` | Random seed; `-1` creates a new random sequence on each run |
+| `SimulatedClickMissPercent` | Simulated click-miss probability; isolated tests only |
+| `EnableIdleMouseMove` | Enable cursor movement during idle waits |
+| `IdleMouseMoveMinSeconds` | Minimum randomized cursor movement duration |
+| `IdleMouseMoveMaxSeconds` | Maximum randomized cursor movement duration |
+| `IdleMouseMoveMarginPixels` | Minimum distance from the target page bounds |
+| `EnableIdleScroll` | Enable randomized wheel scrolling during idle waits |
+| `IdleScrollMinEvents` | Minimum number of wheel events per idle wait |
+| `IdleScrollMaxEvents` | Maximum number of wheel events per idle wait |
+| `IdleScrollMinNotches` | Minimum number of wheel notches per event |
+| `IdleScrollMaxNotches` | Maximum number of wheel notches per event |
+| `IdleScrollMaxDurationSeconds` | Maximum duration of wheel activity per idle wait |
+| `IdleScrollMinIntervalMilliseconds` | Minimum randomized interval between wheel events |
+| `IdleScrollMaxIntervalMilliseconds` | Maximum randomized interval between wheel events |
+| `RecognizerTimeoutSeconds` | Maximum time to wait for a recognizer response |
+| `RecognizerWindowTitleLike` | Keyword used to find the recognizer window |
+| `RecognizerInputAutomationId` | Optional automation ID for the recognizer input |
+| `RecognizerSendAutomationId` | Optional automation ID for the recognizer send button |
+| `RecognizerInputXPercent` | Fallback horizontal input position as a percentage |
+| `RecognizerInputYPercent` | Fallback vertical input position as a percentage |
+| `RecognizerSendDelayMilliseconds` | Delay after pasting an image before sending |
+| `TargetWindowTitleLike` | Optional keyword for selecting the target browser window |
+| `BrowserWindowClassName` | Browser top-level window class name |
+| `AddressBarAutomationId` | Browser address-bar automation ID |
+| `CaptchaImageAutomationId` | CAPTCHA image automation ID |
+| `CaptchaInputAutomationId` | CAPTCHA input automation ID |
+| `SubmitButtonAutomationId` | Submit-button automation ID |
+| `FormErrorAutomationId` | Form error automation ID |
+| `FormTitleText` | Text used to identify the reply form |
+| `FormEditorOffsetX` | Horizontal editor offset from the form title |
+| `FormEditorOffsetY` | Vertical editor offset from the form title |
 
-## 隐私说明
+## Randomized pacing and idle interaction
 
-- 项目不包含账号、密码、Cookie、令牌或个人身份信息。
-- 项目不预存任何目标网址或识图服务名称。
-- 运行过程中输入的网址仅保留在当前进程内存中。
-- `progress.json` 仅保存不可逆任务哈希和下一条编号。
-- 使用前请检查本地生成的日志和进度文件，避免误提交。
+Successful submission delays are selected from
+`IntervalMinSeconds` through `IntervalMaxSeconds`. Failure retry delays are
+selected from `FailedDelayMinSeconds` through `FailedDelayMaxSeconds`. The
+selected delay and the actual duration of idle activity are written to the log.
 
-## 停止与重置
+When `EnableIdleMouseMove` is enabled, the cursor follows randomized smooth paths
+inside the target page during the existing wait period. The workflow only moves
+the cursor; it does not emit mouse-button down or up events. The original cursor
+position is restored afterward. A mouse button or `Esc` interrupts the motion.
 
-- 在命令窗口中按 `Ctrl+C` 可停止流程。
-- 双击 `重置发送进度.cmd` 可清除断点记录。
+When `EnableIdleScroll` is enabled, the workflow moves the cursor to randomized
+points in the target page and sends randomized vertical wheel events. Direction,
+event count, notch count, and interval are randomized. The workflow validates
+window focus and coordinates before each action. It never sends a mouse click.
 
-## 责任声明
+Idle movement and scrolling are confined to the configured wait period. Before
+the next submission, the workflow scrolls back to the reply form.
 
-本项目按现状提供，不承诺适用于任何特定用途，也不保证目标页面结构长期稳定。作者不对使用者的行为、发布内容、账号状态或由此产生的任何直接、间接损失承担责任。
+## Progress and uncertain outcomes
+
+Progress includes an irreversible task hash, next comment number, task state,
+current comment number, and attempt count. It does not store the target URL or
+comment text.
+
+If the page neither shows the submitted comment nor a recognized error within
+the confirmation window, the workflow stops with an uncertain outcome instead
+of retrying automatically.
+
+- If the comment is visible after manual inspection, run
+  `确认上次已发布.cmd`.
+- If the comment is not visible, run `确认上次未发布.cmd`.
+
+Do not choose a resolution before checking the target page. An incorrect choice
+can skip a comment or create a duplicate.
+
+## Privacy
+
+- The project does not include account credentials, cookies, tokens, or personal
+  identity information.
+- The target URL is kept only in process memory and is not written to progress.
+- Runtime logs and progress files should be reviewed before committing.
+- Logs may contain comment text, recognition results, timings, and error details.
+
+## Stop and reset
+
+- Press `Ctrl+C` in the command window to stop the workflow.
+- Run `重置发送进度.cmd` only when you intentionally want to discard the saved
+  position and restart from `StartNumber`.
+- Only one workflow instance may run from the same project directory.
+
+## Limitations
+
+- The automation depends on browser accessibility support and selectors exposed
+  by the target page.
+- Layout or DOM changes may require selector and offset updates.
+- Page pagination or delayed loading can cause a successful submission to be
+  reported as uncertain.
+- Hover-sensitive UI may react when the cursor moves over the page.
+- This project is provided as-is and makes no guarantee of fitness for a
+  particular use case or long-term compatibility with any target page.
+
+## Disclaimer
+
+The authors are not responsible for user actions, published content, account
+status, or any direct or indirect loss resulting from the use of this project.
