@@ -14,7 +14,7 @@ Suggested first run:
     pwsh -NoProfile -STA -File .\auto-reply.ps1
 
 The target URL and recognizer window title are prompted for on first use.
-Press Ctrl+C at any time.
+Press Esc or Ctrl+C to terminate the workflow.
 #>
 
 [CmdletBinding()]
@@ -72,6 +72,14 @@ param(
 
     [int]$IdleScrollMaxIntervalMilliseconds = 1200,
 
+    [int]$IdleActivityRoundMin = 2,
+
+    [int]$IdleActivityRoundMax = 4,
+
+    [int]$IdleActivityPauseMinMilliseconds = 3000,
+
+    [int]$IdleActivityPauseMaxMilliseconds = 8000,
+
     [ValidateRange(5, 300)]
     [int]$RecognizerTimeoutSeconds = 120,
 
@@ -82,9 +90,24 @@ param(
     [string]$CaptchaInputAutomationId = 'code_1',
     [string]$SubmitButtonAutomationId = 'submit_1',
     [string]$FormErrorAutomationId = 'error_1',
+    [string]$FormErrorTextRegex = '验证码错误|验证码不正确|验证码已失效|请输入验证码|提交失败|发布失败|内容不能为空',
+    [ValidateRange(5, 120)]
+    [int]$ReplyOutcomeTimeoutSeconds = 30,
+
+    [int]$StartupSelfCheckAttempts = 12,
+
+    [int]$StartupSelfCheckRetrySeconds = 5,
+
     [string]$FormTitleText = '发布回复',
     [int]$FormEditorOffsetX = 500,
     [int]$FormEditorOffsetY = 260,
+    [double]$ConsoleOverlayWidthPercent = 90,
+
+    [int]$ConsoleOverlayHeightPixels = 300,
+
+    [int]$ConsoleOverlayTopPixels = 16,
+
+    [int]$ConsoleOverlayOpacityPercent = 92,
     [string]$RecognizerWindowTitleLike = '',
     [string]$RecognizerInputAutomationId = '',
     [string]$RecognizerSendAutomationId,
@@ -103,10 +126,9 @@ param(
 
     [switch]$NoArrangeWindows,
     [switch]$ResetProgress,
-    [switch]$AssumeLastSubmissionSucceeded,
-    [switch]$AssumeLastSubmissionFailed,
     [switch]$TestRecognizer,
     [switch]$TestFailureInjection,
+    [switch]$SelfCheckOnly,
     [switch]$DryRun
 )
 
@@ -114,10 +136,6 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:TargetWindowHandle = [IntPtr]::Zero
 $script:RunId = Get-Date -Format 'yyyyMMdd-HHmmss'
-
-if ($AssumeLastSubmissionSucceeded -and $AssumeLastSubmissionFailed) {
-    throw '不能同时指定 AssumeLastSubmissionSucceeded 和 AssumeLastSubmissionFailed。'
-}
 
 $programDirectory = Split-Path -Parent $PSCommandPath
 if ((Split-Path -Leaf $programDirectory) -eq 'Program') {
@@ -236,6 +254,22 @@ if (Test-Path -LiteralPath $ConfigPath) {
         $null -ne $config.PSObject.Properties['IdleScrollMaxIntervalMilliseconds']) {
         $IdleScrollMaxIntervalMilliseconds = [int]$config.IdleScrollMaxIntervalMilliseconds
     }
+    if (-not $PSBoundParameters.ContainsKey('IdleActivityRoundMin') -and
+        $null -ne $config.PSObject.Properties['IdleActivityRoundMin']) {
+        $IdleActivityRoundMin = [int]$config.IdleActivityRoundMin
+    }
+    if (-not $PSBoundParameters.ContainsKey('IdleActivityRoundMax') -and
+        $null -ne $config.PSObject.Properties['IdleActivityRoundMax']) {
+        $IdleActivityRoundMax = [int]$config.IdleActivityRoundMax
+    }
+    if (-not $PSBoundParameters.ContainsKey('IdleActivityPauseMinMilliseconds') -and
+        $null -ne $config.PSObject.Properties['IdleActivityPauseMinMilliseconds']) {
+        $IdleActivityPauseMinMilliseconds = [int]$config.IdleActivityPauseMinMilliseconds
+    }
+    if (-not $PSBoundParameters.ContainsKey('IdleActivityPauseMaxMilliseconds') -and
+        $null -ne $config.PSObject.Properties['IdleActivityPauseMaxMilliseconds']) {
+        $IdleActivityPauseMaxMilliseconds = [int]$config.IdleActivityPauseMaxMilliseconds
+    }
     if (-not $PSBoundParameters.ContainsKey('RecognizerTimeoutSeconds') -and
         $null -ne $config.PSObject.Properties['RecognizerTimeoutSeconds']) {
         $RecognizerTimeoutSeconds = [int]$config.RecognizerTimeoutSeconds
@@ -268,6 +302,22 @@ if (Test-Path -LiteralPath $ConfigPath) {
         $null -ne $config.PSObject.Properties['FormErrorAutomationId']) {
         $FormErrorAutomationId = [string]$config.FormErrorAutomationId
     }
+    if (-not $PSBoundParameters.ContainsKey('FormErrorTextRegex') -and
+        $null -ne $config.PSObject.Properties['FormErrorTextRegex']) {
+        $FormErrorTextRegex = [string]$config.FormErrorTextRegex
+    }
+    if (-not $PSBoundParameters.ContainsKey('ReplyOutcomeTimeoutSeconds') -and
+        $null -ne $config.PSObject.Properties['ReplyOutcomeTimeoutSeconds']) {
+        $ReplyOutcomeTimeoutSeconds = [int]$config.ReplyOutcomeTimeoutSeconds
+    }
+    if (-not $PSBoundParameters.ContainsKey('StartupSelfCheckAttempts') -and
+        $null -ne $config.PSObject.Properties['StartupSelfCheckAttempts']) {
+        $StartupSelfCheckAttempts = [int]$config.StartupSelfCheckAttempts
+    }
+    if (-not $PSBoundParameters.ContainsKey('StartupSelfCheckRetrySeconds') -and
+        $null -ne $config.PSObject.Properties['StartupSelfCheckRetrySeconds']) {
+        $StartupSelfCheckRetrySeconds = [int]$config.StartupSelfCheckRetrySeconds
+    }
     if (-not $PSBoundParameters.ContainsKey('FormTitleText') -and
         $null -ne $config.PSObject.Properties['FormTitleText']) {
         $FormTitleText = [string]$config.FormTitleText
@@ -279,6 +329,22 @@ if (Test-Path -LiteralPath $ConfigPath) {
     if (-not $PSBoundParameters.ContainsKey('FormEditorOffsetY') -and
         $null -ne $config.PSObject.Properties['FormEditorOffsetY']) {
         $FormEditorOffsetY = [int]$config.FormEditorOffsetY
+    }
+    if (-not $PSBoundParameters.ContainsKey('ConsoleOverlayWidthPercent') -and
+        $null -ne $config.PSObject.Properties['ConsoleOverlayWidthPercent']) {
+        $ConsoleOverlayWidthPercent = [double]$config.ConsoleOverlayWidthPercent
+    }
+    if (-not $PSBoundParameters.ContainsKey('ConsoleOverlayHeightPixels') -and
+        $null -ne $config.PSObject.Properties['ConsoleOverlayHeightPixels']) {
+        $ConsoleOverlayHeightPixels = [int]$config.ConsoleOverlayHeightPixels
+    }
+    if (-not $PSBoundParameters.ContainsKey('ConsoleOverlayTopPixels') -and
+        $null -ne $config.PSObject.Properties['ConsoleOverlayTopPixels']) {
+        $ConsoleOverlayTopPixels = [int]$config.ConsoleOverlayTopPixels
+    }
+    if (-not $PSBoundParameters.ContainsKey('ConsoleOverlayOpacityPercent') -and
+        $null -ne $config.PSObject.Properties['ConsoleOverlayOpacityPercent']) {
+        $ConsoleOverlayOpacityPercent = [int]$config.ConsoleOverlayOpacityPercent
     }
     if (-not $PSBoundParameters.ContainsKey('RecognizerWindowTitleLike') -and
         $null -ne $config.PSObject.Properties['RecognizerWindowTitleLike']) {
@@ -356,6 +422,43 @@ if ($IdleScrollMinIntervalMilliseconds -lt 100 -or
     $IdleScrollMinIntervalMilliseconds -gt $IdleScrollMaxIntervalMilliseconds) {
     throw '滚轮间隔无效：应满足 100 <= 最小值 <= 最大值 <= 5000。'
 }
+if ($IdleActivityRoundMin -lt 1 -or
+    $IdleActivityRoundMax -gt 10 -or
+    $IdleActivityRoundMin -gt $IdleActivityRoundMax) {
+    throw '空闲活动组数无效：应满足 1 <= 最小值 <= 最大值 <= 10。'
+}
+if ($IdleActivityPauseMinMilliseconds -lt 100 -or
+    $IdleActivityPauseMaxMilliseconds -gt 10000 -or
+    $IdleActivityPauseMinMilliseconds -gt $IdleActivityPauseMaxMilliseconds) {
+    throw '空闲活动组间隔无效：应满足 100 <= 最小值 <= 最大值 <= 10000。'
+}
+if ($ReplyOutcomeTimeoutSeconds -lt 5 -or $ReplyOutcomeTimeoutSeconds -gt 120) {
+    throw '结果确认时间无效：应满足 5 <= ReplyOutcomeTimeoutSeconds <= 120。'
+}
+if ($StartupSelfCheckAttempts -lt 1 -or $StartupSelfCheckAttempts -gt 100) {
+    throw '启动自检次数无效：应满足 1 <= StartupSelfCheckAttempts <= 100。'
+}
+if ($StartupSelfCheckRetrySeconds -lt 1 -or $StartupSelfCheckRetrySeconds -gt 60) {
+    throw '启动自检重试间隔无效：应满足 1 <= StartupSelfCheckRetrySeconds <= 60。'
+}
+if ($ConsoleOverlayWidthPercent -lt 30 -or $ConsoleOverlayWidthPercent -gt 100) {
+    throw 'CMD 覆盖层宽度无效：应满足 30 <= ConsoleOverlayWidthPercent <= 100。'
+}
+if ($ConsoleOverlayHeightPixels -lt 100 -or $ConsoleOverlayHeightPixels -gt 600) {
+    throw 'CMD 覆盖层高度无效：应满足 100 <= ConsoleOverlayHeightPixels <= 600。'
+}
+if ($ConsoleOverlayTopPixels -lt 0 -or $ConsoleOverlayTopPixels -gt 500) {
+    throw 'CMD 覆盖层顶部位置无效：应满足 0 <= ConsoleOverlayTopPixels <= 500。'
+}
+if ($ConsoleOverlayOpacityPercent -lt 40 -or $ConsoleOverlayOpacityPercent -gt 100) {
+    throw 'CMD 覆盖层透明度无效：应满足 40 <= ConsoleOverlayOpacityPercent <= 100。'
+}
+try {
+    [void][regex]::new($FormErrorTextRegex)
+}
+catch {
+    throw "FormErrorTextRegex 不是有效的正则表达式：$($_.Exception.Message)"
+}
 if ($RandomSeed -ge 0) {
     $script:RandomGenerator = [System.Random]::new($RandomSeed)
 }
@@ -389,7 +492,7 @@ if (-not [string]::IsNullOrWhiteSpace($RecognizerWindowTitleLike) -and
     $RecognizerWindowTitleLike = "*$RecognizerWindowTitleLike*"
 }
 if ($SimulatedClickMissPercent -gt 0 -and -not $TestFailureInjection) {
-    Write-Warning 'SimulatedClickMissPercent 仅用于“测试点击失败重试.cmd”，本次正式流程不会注入模拟点击失败。'
+    Write-Warning 'SimulatedClickMissPercent 仅用于“Scripts\测试点击失败重试.cmd”，本次正式流程不会注入模拟点击失败。'
 }
 
 Add-Type -AssemblyName System.Windows.Forms
@@ -422,7 +525,6 @@ if ($ResetProgress -and (Test-Path -LiteralPath $ProgressPath)) {
 }
 
 if ($replies.Count -gt 0) {
-    $uncertainResolutionUsed = $false
     $hashSource = $TopicUrl + "`n" + ($replies -join "`n")
     $hashBytes = [System.Text.Encoding]::UTF8.GetBytes($hashSource)
     $sha256 = [System.Security.Cryptography.SHA256]::Create()
@@ -465,43 +567,19 @@ if ($replies.Count -gt 0) {
                 0
             }
 
-            if ($resumeStatus -in @('Submitting', 'Uncertain')) {
-                if ($AssumeLastSubmissionSucceeded -and $currentNumber -gt 0) {
-                    $uncertainResolutionUsed = $true
-                    $resumeNumber = $currentNumber + 1
-                    Write-Host (
-                        '已按人工确认结果处理：第 {0} 条视为发布成功。' -f
-                        $currentNumber
-                    ) -ForegroundColor Yellow
-                }
-                elseif ($AssumeLastSubmissionFailed -and $currentNumber -gt 0) {
-                    $uncertainResolutionUsed = $true
-                    $resumeNumber = $currentNumber
-                    Write-Host (
-                        '已按人工确认结果处理：第 {0} 条视为未发布，将重新发送。' -f
-                        $currentNumber
-                    ) -ForegroundColor Yellow
-                }
-                else {
-                    $uncertainMessage = (
-                        '上次在提交第 {0} 条后中断，发布结果不确定。请先检查页面，然后使用以下参数之一重新运行：' -f
-                        $currentNumber
-                    ) + "`n" +
-                    '  -AssumeLastSubmissionSucceeded  确认已发布，从下一条继续' + "`n" +
-                    '  -AssumeLastSubmissionFailed     确认未发布，重新发送上一条'
-                    throw $uncertainMessage
-                }
+            if ($resumeStatus -in @('Submitting', 'Uncertain') -and
+                $currentNumber -gt 0) {
+                $resumeNumber = $currentNumber
+                Write-Host (
+                    '上次第 {0} 条结果不确定，将直接重新发送本条。' -f
+                    $currentNumber
+                ) -ForegroundColor Yellow
             }
 
             if ($resumeNumber -ge 1 -and $resumeNumber -gt $StartNumber) {
                 $StartNumber = $resumeNumber
             }
         }
-    }
-
-    if (($AssumeLastSubmissionSucceeded -or $AssumeLastSubmissionFailed) -and
-        -not $uncertainResolutionUsed) {
-        throw '当前没有与配置任务匹配的待确认提交记录，未开始发送。'
     }
 
     if ($StartNumber -gt $EndNumber) {
@@ -576,6 +654,37 @@ public static class DesktopNative
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
     [DllImport("user32.dll")]
+    public static extern int GetWindowLong(IntPtr hWnd, int index);
+
+    [DllImport("user32.dll")]
+    public static extern int SetWindowLong(IntPtr hWnd, int index, int newStyle);
+
+    [DllImport("user32.dll")]
+    public static extern bool SetLayeredWindowAttributes(
+        IntPtr hWnd,
+        uint colorKey,
+        byte alpha,
+        uint flags
+    );
+
+    [DllImport("user32.dll")]
+    public static extern bool SetWindowPos(
+        IntPtr hWnd,
+        IntPtr insertAfter,
+        int x,
+        int y,
+        int width,
+        int height,
+        uint flags
+    );
+
+    [DllImport("kernel32.dll")]
+    public static extern IntPtr GetConsoleWindow();
+
+    [DllImport("user32.dll")]
+    public static extern bool BringWindowToTop(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
     public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
 
     [DllImport("user32.dll")]
@@ -586,6 +695,12 @@ public static class DesktopNative
 
     [DllImport("user32.dll")]
     public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(POINT point);
+
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr hWnd, uint flags);
 
     [DllImport("user32.dll")]
     public static extern bool IsWindow(IntPtr hWnd);
@@ -656,6 +771,35 @@ public static class DesktopNative
         mouse_event(Wheel, 0, 0, unchecked((uint)delta), UIntPtr.Zero);
     }
 
+    public static void ApplyTopmostOverlay(IntPtr hwnd, byte opacity)
+    {
+        const int GwlExStyle = -20;
+        const int WsExTransparent = 0x00000020;
+        const int WsExLayered = 0x00080000;
+        const int WsExNoActivate = 0x08000000;
+        const uint LwaAlpha = 0x00000002;
+        const uint SwpNoSize = 0x0001;
+        const uint SwpNoMove = 0x0002;
+        const uint SwpNoActivate = 0x0010;
+
+        int style = GetWindowLong(hwnd, GwlExStyle);
+        SetWindowLong(
+            hwnd,
+            GwlExStyle,
+            style | WsExLayered | WsExTransparent | WsExNoActivate
+        );
+        SetLayeredWindowAttributes(hwnd, 0, opacity, LwaAlpha);
+        SetWindowPos(
+            hwnd,
+            new IntPtr(-1),
+            0,
+            0,
+            0,
+            0,
+            SwpNoSize | SwpNoMove | SwpNoActivate
+        );
+    }
+
     public static void TypeAscii(string text)
     {
         foreach (char character in text)
@@ -688,7 +832,7 @@ function Write-Log {
     param([string]$Message)
 
     $line = '{0}  [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $script:RunId, $Message
-    $line
+    Write-Host $line
     Add-Content -LiteralPath $LogPath -Value $line -Encoding utf8
 }
 
@@ -815,12 +959,34 @@ function Get-TargetWindowElement {
     }
 
     $fallback = $null
+    $urlMatchedWindow = $null
+    $targetUri = $null
+    if (-not [string]::IsNullOrWhiteSpace($TopicUrl)) {
+        try {
+            $targetUri = [Uri]$TopicUrl
+        }
+        catch {
+        }
+    }
+
     foreach ($window in $windows) {
         try {
             if ($window.Current.ClassName -ne $BrowserWindowClassName) {
                 continue
             }
-            if ($window.Current.Name -like $RecognizerWindowTitleLike) {
+            if (-not [string]::IsNullOrWhiteSpace($RecognizerWindowTitleLike) -and
+                $window.Current.Name -like $RecognizerWindowTitleLike) {
+                continue
+            }
+
+            if (-not [string]::IsNullOrWhiteSpace($TargetWindowTitleLike) -and
+                $window.Current.Name -like $TargetWindowTitleLike) {
+                $script:TargetWindowHandle = [IntPtr]$window.Current.NativeWindowHandle
+                return $window
+            }
+
+            $address = Get-WindowAddress -Window $window
+            if ([string]::IsNullOrWhiteSpace($address)) {
                 continue
             }
 
@@ -828,8 +994,15 @@ function Get-TargetWindowElement {
                 $fallback = $window
             }
 
-            if ($window.Current.Name -like $TargetWindowTitleLike) {
-                $fallback = $window
+            if ($null -ne $targetUri) {
+                try {
+                    $currentUri = [Uri]$address
+                    if ($currentUri.Host -eq $targetUri.Host) {
+                        $urlMatchedWindow = $window
+                    }
+                }
+                catch {
+                }
             }
         }
         catch {
@@ -837,9 +1010,10 @@ function Get-TargetWindowElement {
         }
     }
 
-    if ($fallback) {
-        $script:TargetWindowHandle = [IntPtr]$fallback.Current.NativeWindowHandle
-        return $fallback
+    $selectedWindow = if ($urlMatchedWindow) { $urlMatchedWindow } else { $fallback }
+    if ($selectedWindow) {
+        $script:TargetWindowHandle = [IntPtr]$selectedWindow.Current.NativeWindowHandle
+        return $selectedWindow
     }
 
     throw '未找到可用的目标网页窗口。请先打开任意浏览器网页。'
@@ -860,14 +1034,14 @@ function Navigate-TargetTopic {
         return
     }
 
-    Activate-Window -Window $TargetWindow
+    [void](Activate-Window -Window $TargetWindow)
     $addressBar = Wait-ById -Root $TargetWindow -AutomationId $AddressBarAutomationId
     Click-Element -Element $addressBar -Window $TargetWindow
     [DesktopNative]::CtrlA()
     Set-ClipboardText $Url
     [DesktopNative]::CtrlV()
     [DesktopNative]::PressEnter()
-    Start-Sleep -Seconds 4
+    Wait-WithEscapeCheck -Milliseconds 4000
 }
 
 function Activate-Window {
@@ -879,17 +1053,24 @@ function Activate-Window {
     }
 
     [void][DesktopNative]::ShowWindow($hwnd, 9)
+    [void][DesktopNative]::BringWindowToTop($hwnd)
     [void][DesktopNative]::SetForegroundWindow($hwnd)
 
-    for ($attempt = 1; $attempt -le 5; $attempt++) {
+    for ($attempt = 1; $attempt -le 10; $attempt++) {
         Start-Sleep -Milliseconds 120
         if ([DesktopNative]::GetForegroundWindow() -eq $hwnd) {
-            return
+            return $true
         }
+        [void][DesktopNative]::BringWindowToTop($hwnd)
         [void][DesktopNative]::SetForegroundWindow($hwnd)
+        if ($attempt -ge 3) {
+            [DesktopNative]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)
+            [void][DesktopNative]::SetForegroundWindow($hwnd)
+            [DesktopNative]::keybd_event(0x12, 0, [DesktopNative]::KeyUp, [UIntPtr]::Zero)
+        }
     }
 
-    throw '目标窗口未能切换到前台，已取消本次点击。'
+    return $false
 }
 
 function Assert-PointInsideWindow {
@@ -941,6 +1122,37 @@ function Test-PointInsideWindowHandle {
     )
 }
 
+function Get-RootWindowAtPoint {
+    param(
+        [Parameter(Mandatory)][int]$X,
+        [Parameter(Mandatory)][int]$Y
+    )
+
+    $point = New-Object DesktopNative+POINT
+    $point.X = $X
+    $point.Y = $Y
+    $hitWindow = [DesktopNative]::WindowFromPoint($point)
+    if ($hitWindow -eq [IntPtr]::Zero) {
+        return [IntPtr]::Zero
+    }
+
+    $rootWindow = [DesktopNative]::GetAncestor($hitWindow, 2)
+    if ($rootWindow -ne [IntPtr]::Zero) {
+        return $rootWindow
+    }
+    return $hitWindow
+}
+
+function Test-PointHitsWindow {
+    param(
+        [Parameter(Mandatory)][IntPtr]$WindowHandle,
+        [Parameter(Mandatory)][int]$X,
+        [Parameter(Mandatory)][int]$Y
+    )
+
+    return (Get-RootWindowAtPoint -X $X -Y $Y) -eq $WindowHandle
+}
+
 function Click-Safely {
     param(
         [Parameter(Mandatory)]$Window,
@@ -949,10 +1161,45 @@ function Click-Safely {
         [string]$Operation = '页面控件'
     )
 
-    Activate-Window -Window $Window
+    $targetHandle = [IntPtr]$Window.Current.NativeWindowHandle
+    $activated = Activate-Window -Window $Window
     Assert-PointInsideWindow -Window $Window -X $X -Y $Y
-    [DesktopNative]::Click($X, $Y)
-    Start-Sleep -Milliseconds 180
+    $consoleHandle = [DesktopNative]::GetConsoleWindow()
+    $consoleTemporarilyHidden = $false
+
+    if (-not $activated -and
+        -not (Test-PointHitsWindow -WindowHandle $targetHandle -X $X -Y $Y)) {
+        $hitWindow = Get-RootWindowAtPoint -X $X -Y $Y
+        if ($consoleHandle -ne [IntPtr]::Zero -and $hitWindow -eq $consoleHandle) {
+            [void][DesktopNative]::ShowWindow($consoleHandle, 0)
+            $consoleTemporarilyHidden = $true
+            Start-Sleep -Milliseconds 80
+        }
+
+        if (-not (Test-PointHitsWindow -WindowHandle $targetHandle -X $X -Y $Y)) {
+            if ($consoleTemporarilyHidden) {
+                [void][DesktopNative]::ShowWindow($consoleHandle, 9)
+            }
+            throw '目标窗口未在前台，且点击坐标没有命中目标窗口，已取消点击。'
+        }
+    }
+
+    try {
+        [DesktopNative]::Click($X, $Y)
+        Start-Sleep -Milliseconds 180
+        if ([DesktopNative]::GetForegroundWindow() -ne $targetHandle) {
+            throw '点击后目标窗口仍未获得前台焦点，已停止后续输入。'
+        }
+    }
+    finally {
+        if ($consoleTemporarilyHidden) {
+            [void][DesktopNative]::ShowWindow($consoleHandle, 9)
+            $opacity = [byte][Math]::Round(
+                255 * ($ConsoleOverlayOpacityPercent / 100.0)
+            )
+            [DesktopNative]::ApplyTopmostOverlay($consoleHandle, $opacity)
+        }
+    }
 }
 
 function Arrange-WorkflowWindows {
@@ -968,6 +1215,13 @@ function Arrange-WorkflowWindows {
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
     $leftWidth = [int]($area.Width / 2)
     $rightWidth = $area.Width - $leftWidth
+    $consoleHandle = [DesktopNative]::GetConsoleWindow()
+    $consoleHeight = [Math]::Min($ConsoleOverlayHeightPixels, $area.Height)
+    $consoleWidth = [int][Math]::Round(
+        $area.Width * ($ConsoleOverlayWidthPercent / 100.0)
+    )
+    $consoleLeft = $area.Left + [int](($area.Width - $consoleWidth) / 2)
+    $consoleTop = $area.Top + $ConsoleOverlayTopPixels
 
     [void][DesktopNative]::ShowWindow(
         [IntPtr]$RecognizerWindow.Current.NativeWindowHandle,
@@ -993,7 +1247,87 @@ function Arrange-WorkflowWindows {
         $area.Height,
         $true
     )
+    if ($consoleHandle -ne [IntPtr]::Zero -and
+        [DesktopNative]::IsWindow($consoleHandle)) {
+        [void][DesktopNative]::ShowWindow($consoleHandle, 9)
+        [void][DesktopNative]::MoveWindow(
+            $consoleHandle,
+            $consoleLeft,
+            $consoleTop,
+            $consoleWidth,
+            $consoleHeight,
+            $true
+        )
+        $opacity = [byte][Math]::Round(
+            255 * ($ConsoleOverlayOpacityPercent / 100.0)
+        )
+        [DesktopNative]::ApplyTopmostOverlay($consoleHandle, $opacity)
+    }
     Start-Sleep -Milliseconds 600
+}
+
+function Invoke-StartupSelfCheck {
+    param([string]$Url)
+
+    $lastError = ''
+    for ($attempt = 1; $attempt -le $StartupSelfCheckAttempts; $attempt++) {
+        try {
+            $targetWindow = Get-TargetWindowElement
+            Navigate-TargetTopic -TargetWindow $targetWindow -Url $Url
+            $recognizerWindow = Get-RecognizerWindowElement
+            Arrange-WorkflowWindows `
+                -TargetWindow $targetWindow `
+                -RecognizerWindow $recognizerWindow
+            Scroll-ToForm -TargetWindow $targetWindow
+
+            [void](Wait-ById `
+                -Root $targetWindow `
+                -AutomationId $CaptchaImageAutomationId `
+                -TimeoutSeconds 6)
+            [void](Wait-ById `
+                -Root $targetWindow `
+                -AutomationId $CaptchaInputAutomationId `
+                -TimeoutSeconds 6)
+            [void](Wait-ById `
+                -Root $targetWindow `
+                -AutomationId $SubmitButtonAutomationId `
+                -TimeoutSeconds 6)
+            [void](Get-FormEditorPoint -TargetWindow $targetWindow)
+
+            Write-Log (
+                '启动自检通过：目标网页、识图窗口和回复表单均可用（第 {0} 次）。' -f
+                $attempt
+            )
+            return [pscustomobject]@{
+                TargetWindow     = $targetWindow
+                RecognizerWindow = $recognizerWindow
+            }
+        }
+        catch {
+            if ($_.Exception.Data['StopWorkflow'] -eq $true) {
+                throw
+            }
+
+            $lastError = $_.Exception.Message
+            Write-Log (
+                '启动自检第 {0}/{1} 次失败：{2}' -f
+                $attempt,
+                $StartupSelfCheckAttempts,
+                $lastError
+            )
+            if ($attempt -lt $StartupSelfCheckAttempts) {
+                Write-Host (
+                    '等待 {0} 秒后自动重新检查...' -f
+                    $StartupSelfCheckRetrySeconds
+                ) -ForegroundColor Yellow
+                Wait-WithEscapeCheck -Milliseconds (
+                    $StartupSelfCheckRetrySeconds * 1000
+                )
+            }
+        }
+    }
+
+    throw "启动自检失败，已自动重试 $StartupSelfCheckAttempts 次：$lastError"
 }
 
 function Find-ById {
@@ -1035,6 +1369,7 @@ function Wait-ById {
         if ($element) {
             return $element
         }
+        Assert-WorkflowNotStopped
         Start-Sleep -Milliseconds 250
     } while ((Get-Date) -lt $deadline)
 
@@ -1247,7 +1582,7 @@ function Save-CaptchaImage {
 function Scroll-ToForm {
     param([Parameter(Mandatory)]$TargetWindow)
 
-    Activate-Window -Window $TargetWindow
+    [void](Activate-Window -Window $TargetWindow)
     $document = Find-ByControlType -Root $TargetWindow -ControlType ([System.Windows.Automation.ControlType]::Document) |
         Select-Object -First 1
     if (-not $document) {
@@ -1260,7 +1595,7 @@ function Scroll-ToForm {
         [ref]$scrollPattern
     )) {
         $scrollPattern.SetScrollPercent(-1, 100)
-        Start-Sleep -Milliseconds 700
+    Wait-WithEscapeCheck -Milliseconds 700
     }
 }
 
@@ -1431,10 +1766,10 @@ function Send-CaptchaToRecognizer {
     }
 
     $recognizer = Get-RecognizerWindowElement
-    Activate-Window -Window $recognizer
+    [void](Activate-Window -Window $recognizer)
     Focus-RecognizerInput -RecognizerWindow $recognizer
     [DesktopNative]::CtrlV()
-    Start-Sleep -Milliseconds $RecognizerSendDelayMilliseconds
+    Wait-WithEscapeCheck -Milliseconds $RecognizerSendDelayMilliseconds
 
     if (-not [string]::IsNullOrWhiteSpace($RecognizerSendAutomationId)) {
         $sendButton = Wait-ById `
@@ -1493,7 +1828,7 @@ function Set-FormContent {
     [DesktopNative]::Backspace()
     Set-ClipboardText $Text
     [DesktopNative]::CtrlV()
-    Start-Sleep -Milliseconds 300
+    Wait-WithEscapeCheck -Milliseconds 300
 }
 
 function Enter-CaptchaAndSubmit {
@@ -1508,7 +1843,7 @@ function Enter-CaptchaAndSubmit {
     Click-Element -Element $captchaInput -Window $TargetWindow
     [DesktopNative]::CtrlA()
     [DesktopNative]::TypeAscii($Code)
-    Start-Sleep -Milliseconds 150
+    Wait-WithEscapeCheck -Milliseconds 150
     Click-Element -Element $submitButton -Window $TargetWindow
 }
 
@@ -1518,14 +1853,28 @@ function Test-ReplyVisible {
         [Parameter(Mandatory)][string]$Text
     )
 
-    $texts = Find-ByControlType -Root $TargetWindow -ControlType ([System.Windows.Automation.ControlType]::Text)
-    foreach ($element in $texts) {
-        try {
-            if ($element.Current.Name -eq $Text) {
-                return $true
+    $normalizedText = [regex]::Replace($Text.Trim(), '\s', '')
+    $elementTypes = @(
+        [System.Windows.Automation.ControlType]::Text,
+        [System.Windows.Automation.ControlType]::Hyperlink
+    )
+
+    foreach ($elementType in $elementTypes) {
+        $elements = Find-ByControlType -Root $TargetWindow -ControlType $elementType
+        foreach ($element in $elements) {
+            try {
+                $name = [regex]::Replace($element.Current.Name.Trim(), '\s', '')
+                if ($name -eq $normalizedText) {
+                    return $true
+                }
+                if ($name.Length -ge $normalizedText.Length -and
+                    $name.Length -le $normalizedText.Length + 40 -and
+                    $name.Contains($normalizedText)) {
+                    return $true
+                }
             }
-        }
-        catch {
+            catch {
+            }
         }
     }
     return $false
@@ -1535,15 +1884,130 @@ function Get-FormError {
     param([Parameter(Mandatory)]$TargetWindow)
 
     $errorElement = Find-ById -Root $TargetWindow -AutomationId $FormErrorAutomationId
-    if (-not $errorElement) {
-        return ''
+    if ($errorElement) {
+        try {
+            $configuredError = $errorElement.Current.Name.Trim()
+            if (-not $errorElement.Current.IsOffscreen -and
+                -not [string]::IsNullOrWhiteSpace($configuredError)) {
+                return $configuredError
+            }
+        }
+        catch {
+        }
+    }
+
+    $anchor = Find-ById -Root $TargetWindow -AutomationId $CaptchaInputAutomationId
+    $anchorRectangle = $null
+    if ($anchor) {
+        try {
+            $anchorRectangle = $anchor.Current.BoundingRectangle
+        }
+        catch {
+        }
+    }
+
+    $texts = Find-ByControlType -Root $TargetWindow -ControlType ([System.Windows.Automation.ControlType]::Text)
+    foreach ($element in $texts) {
+        try {
+            if ($element.Current.IsOffscreen) {
+                continue
+            }
+
+            $name = $element.Current.Name.Trim()
+            if ([string]::IsNullOrWhiteSpace($name) -or
+                $name -notmatch $FormErrorTextRegex) {
+                continue
+            }
+
+            if ($null -ne $anchorRectangle) {
+                $rectangle = $element.Current.BoundingRectangle
+                if ($rectangle.IsEmpty -or
+                    $rectangle.Bottom -lt ($anchorRectangle.Top - 90) -or
+                    $rectangle.Top -gt ($anchorRectangle.Bottom + 90) -or
+                    $rectangle.Right -lt ($anchorRectangle.Left - 350) -or
+                    $rectangle.Left -gt ($anchorRectangle.Right + 200)) {
+                    continue
+                }
+            }
+
+            return $name
+        }
+        catch {
+        }
+    }
+
+    return ''
+}
+
+function Navigate-ToLastReplyPage {
+    param([Parameter(Mandatory)]$TargetWindow)
+
+    $pageLinks = @()
+    $hyperlinks = Find-ByControlType `
+        -Root $TargetWindow `
+        -ControlType ([System.Windows.Automation.ControlType]::Hyperlink)
+    foreach ($element in $hyperlinks) {
+        try {
+            $name = $element.Current.Name.Trim()
+            if ($name -match '^\d{1,4}$' -and
+                -not $element.Current.IsOffscreen -and
+                $element.Current.IsEnabled) {
+                $pageLinks += [pscustomobject]@{
+                    Number  = [int]$name
+                    Element = $element
+                }
+            }
+        }
+        catch {
+        }
+    }
+
+    if ($pageLinks.Count -eq 0) {
+        return $false
+    }
+
+    $lastLink = $pageLinks | Sort-Object Number -Descending | Select-Object -First 1
+    $largestVisiblePage = $lastLink.Number
+    $texts = Find-ByControlType `
+        -Root $TargetWindow `
+        -ControlType ([System.Windows.Automation.ControlType]::Text)
+    foreach ($element in $texts) {
+        try {
+            $name = $element.Current.Name.Trim()
+            if ($name -match '^\d{1,4}$' -and
+                -not $element.Current.IsOffscreen) {
+                $largestVisiblePage = [Math]::Max($largestVisiblePage, [int]$name)
+            }
+        }
+        catch {
+        }
+    }
+
+    # When the current page number is rendered as text, it is usually the last page.
+    if ($largestVisiblePage -gt $lastLink.Number) {
+        return $false
     }
 
     try {
-        return $errorElement.Current.Name.Trim()
+        $invokePattern = $null
+        if ($lastLink.Element.TryGetCurrentPattern(
+            [System.Windows.Automation.InvokePattern]::Pattern,
+            [ref]$invokePattern
+        )) {
+            $invokePattern.Invoke()
+        }
+        else {
+            if ($lastLink.Element.Current.IsOffscreen) {
+                return $false
+            }
+            Click-Element -Element $lastLink.Element -Window $TargetWindow
+        }
+        Wait-WithEscapeCheck -Milliseconds 2000
+        Write-Log "已跳转到已验证评论的最后一页（第 $($lastLink.Number) 页）。"
+        return $true
     }
     catch {
-        return ''
+        return $false
     }
 }
 
@@ -1551,32 +2015,59 @@ function Wait-ReplyOutcome {
     param(
         [Parameter(Mandatory)]$TargetWindow,
         [Parameter(Mandatory)][string]$Text,
-        [int]$TimeoutSeconds = 10
+        [string]$PreviousError = '',
+        [int]$TimeoutSeconds = 30
     )
 
     # Allow the page to finish its submit request before reading stale errors.
-    Start-Sleep -Milliseconds 1500
-    $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+    Wait-WithEscapeCheck -Milliseconds 1500
+    $startedAt = Get-Date
+    $deadline = $startedAt.AddSeconds($TimeoutSeconds)
+    $nextPageRefreshAt = $startedAt.AddSeconds(4)
+    $pageRefreshCount = 0
     $lastError = ''
 
     do {
-        $lastError = Get-FormError -TargetWindow $TargetWindow
         $visible = Test-ReplyVisible -TargetWindow $TargetWindow -Text $Text
-
-        if ($visible -and -not $lastError) {
+        if ($visible) {
             return [pscustomobject]@{
                 Status = 'Success'
                 Error  = ''
             }
         }
-        if ($lastError) {
+
+        $lastError = Get-FormError -TargetWindow $TargetWindow
+        $elapsedSeconds = ((Get-Date) - $startedAt).TotalSeconds
+        if ($lastError -and
+            ($lastError -ne $PreviousError -or $elapsedSeconds -ge 8)) {
             return [pscustomobject]@{
                 Status = 'Failed'
                 Error  = $lastError
             }
         }
-        Start-Sleep -Milliseconds 500
+
+        if ($pageRefreshCount -lt 3 -and (Get-Date) -ge $nextPageRefreshAt) {
+            try {
+                $TargetWindow = Get-TargetWindowElement
+                Scroll-ToForm -TargetWindow $TargetWindow
+                [void](Navigate-ToLastReplyPage -TargetWindow $TargetWindow)
+                Wait-WithEscapeCheck -Milliseconds 1000
+            }
+            catch {
+            }
+            $pageRefreshCount++
+            $nextPageRefreshAt = (Get-Date).AddSeconds(8)
+        }
+
+        Wait-WithEscapeCheck -Milliseconds 500
     } while ((Get-Date) -lt $deadline)
+
+    if ($lastError) {
+        return [pscustomobject]@{
+            Status = 'Failed'
+            Error  = $lastError
+        }
+    }
 
     [pscustomobject]@{
         Status = 'Uncertain'
@@ -1665,13 +2156,27 @@ function Get-IdleMouseMoveBounds {
     }
 }
 
-function Test-IdleMouseMoveInterrupted {
-    foreach ($virtualKey in @(1, 2, 4, 27)) {
-        if (([int][DesktopNative]::GetAsyncKeyState($virtualKey) -band 0x8000) -ne 0) {
-            return $true
-        }
+function Assert-WorkflowNotStopped {
+    $escapeState = [int][DesktopNative]::GetAsyncKeyState(0x1B)
+    if (($escapeState -band 0x8000) -ne 0 -or ($escapeState -band 0x0001) -ne 0) {
+        $stopException = [System.Exception]::new('用户按下 Esc，程序已结束。')
+        $stopException.Data['StopWorkflow'] = $true
+        throw $stopException
     }
-    return $false
+}
+
+function Wait-WithEscapeCheck {
+    param([Parameter(Mandatory)][int]$Milliseconds)
+
+    $deadline = (Get-Date).AddMilliseconds($Milliseconds)
+    do {
+        Assert-WorkflowNotStopped
+        $remaining = [int][Math]::Ceiling(($deadline - (Get-Date)).TotalMilliseconds)
+        if ($remaining -le 0) {
+            break
+        }
+        Start-Sleep -Milliseconds ([Math]::Min(250, $remaining))
+    } while ($true)
 }
 
 function Invoke-IdleMouseMove {
@@ -1704,10 +2209,7 @@ function Invoke-IdleMouseMove {
             $steps = [Math]::Max(8, [int]($segmentMilliseconds / 30))
 
             for ($step = 1; $step -le $steps; $step++) {
-                if (Test-IdleMouseMoveInterrupted) {
-                    $interrupted = $true
-                    break
-                }
+                Assert-WorkflowNotStopped
 
                 $progress = $step / $steps
                 $eased = (1 - [Math]::Cos([Math]::PI * $progress)) / 2
@@ -1769,8 +2271,8 @@ function Invoke-IdleMouseScroll {
 
     try {
         for ($eventIndex = 1; $eventIndex -le $eventsToSend; $eventIndex++) {
+            Assert-WorkflowNotStopped
             if ($startedAt.Elapsed.TotalSeconds -ge $MaximumDurationSeconds -or
-                (Test-IdleMouseMoveInterrupted) -or
                 [DesktopNative]::GetForegroundWindow() -ne $targetWindowHandle) {
                 $interrupted = $true
                 break
@@ -1789,8 +2291,8 @@ function Invoke-IdleMouseScroll {
 
             [void][DesktopNative]::SetCursorPos($x, $y)
             Start-Sleep -Milliseconds 80
-            if ((Test-IdleMouseMoveInterrupted) -or
-                [DesktopNative]::GetForegroundWindow() -ne $targetWindowHandle) {
+            Assert-WorkflowNotStopped
+            if ([DesktopNative]::GetForegroundWindow() -ne $targetWindowHandle) {
                 $interrupted = $true
                 break
             }
@@ -1820,7 +2322,9 @@ function Invoke-IdleMouseScroll {
                 if ($remainingMilliseconds -le 50) {
                     break
                 }
-                Start-Sleep -Milliseconds ([Math]::Min($interval, $remainingMilliseconds))
+                Wait-WithEscapeCheck -Milliseconds (
+                    [Math]::Min($interval, $remainingMilliseconds)
+                )
             }
         }
     }
@@ -1834,6 +2338,116 @@ function Invoke-IdleMouseScroll {
         Events         = $sentEvents
         UpEvents       = $upEvents
         DownEvents     = $downEvents
+        Interrupted    = $interrupted
+    }
+}
+
+function Invoke-IdleActivityRound {
+    param(
+        [Parameter(Mandatory)]$TargetWindow,
+        [Parameter(Mandatory)][int]$RoundNumber,
+        [Parameter(Mandatory)][int]$RoundCount,
+        [Parameter(Mandatory)][int]$MaximumDurationSeconds
+    )
+
+    $roundStartedAt = [System.Diagnostics.Stopwatch]::StartNew()
+    $movementSeconds = 0
+    $scrollSeconds = 0
+    $interrupted = $false
+
+    try {
+        if ($EnableIdleMouseMove -and $MaximumDurationSeconds -ge 2) {
+            $movementBudget = [Math]::Max(
+                1,
+                [int][Math]::Floor($MaximumDurationSeconds * 0.6)
+            )
+            $maximumMovement = [Math]::Min($IdleMouseMoveMaxSeconds, $movementBudget)
+            $minimumMovement = [Math]::Min($IdleMouseMoveMinSeconds, $maximumMovement)
+
+            if ($maximumMovement -ge 1) {
+                $plannedMovement = Get-RandomDelaySeconds `
+                    -Minimum $minimumMovement `
+                    -Maximum $maximumMovement
+                try {
+                    $movement = Invoke-IdleMouseMove `
+                        -TargetWindow $TargetWindow `
+                        -DurationSeconds $plannedMovement
+                    $movementSeconds = [int]$movement.ElapsedSeconds
+                    $interrupted = [bool]$movement.Interrupted
+                    $movementEndText = if ($movement.Interrupted) {
+                        '目标窗口失焦或坐标越界，提前结束'
+                    }
+                    else {
+                        '正常结束并恢复原位置'
+                    }
+                    Write-Log (
+                        '空闲活动第 {0}/{1} 组：光标随机移动 {2} 秒（计划 {3} 秒），{4}。' -f
+                        $RoundNumber,
+                        $RoundCount,
+                        $movementSeconds,
+                        $plannedMovement,
+                        $movementEndText
+                    )
+                }
+                catch {
+                    if ($_.Exception.Data['StopWorkflow'] -eq $true) {
+                        throw
+                    }
+                    $interrupted = $true
+                    Write-Warning "第 $RoundNumber 组光标移动已跳过：$($_.Exception.Message)"
+                }
+            }
+        }
+
+        $remainingForScroll = [Math]::Max(
+            0,
+            $MaximumDurationSeconds - $roundStartedAt.Elapsed.TotalSeconds
+        )
+        if ($EnableIdleScroll -and -not $interrupted -and $remainingForScroll -ge 1) {
+            $maximumScrollDuration = [Math]::Min(
+                $IdleScrollMaxDurationSeconds,
+                [int][Math]::Floor($remainingForScroll)
+            )
+            if ($maximumScrollDuration -ge 1) {
+                try {
+                    $scroll = Invoke-IdleMouseScroll `
+                        -TargetWindow $TargetWindow `
+                        -MaximumDurationSeconds $maximumScrollDuration
+                    $scrollSeconds = [int]$scroll.ElapsedSeconds
+                    $interrupted = [bool]$scroll.Interrupted
+                    $scrollEndText = if ($scroll.Interrupted) {
+                        '因窗口失焦或坐标越界而提前结束'
+                    }
+                    else {
+                        '正常结束'
+                    }
+                    Write-Log (
+                        '空闲活动第 {0}/{1} 组：滚轮 {2} 次（上滑 {3} 次、下滑 {4} 次，约 {5} 秒），{6}。' -f
+                        $RoundNumber,
+                        $RoundCount,
+                        $scroll.Events,
+                        $scroll.UpEvents,
+                        $scroll.DownEvents,
+                        $scrollSeconds,
+                        $scrollEndText
+                    )
+                }
+                catch {
+                    if ($_.Exception.Data['StopWorkflow'] -eq $true) {
+                        throw
+                    }
+                    $interrupted = $true
+                    Write-Warning "第 $RoundNumber 组滚轮操作已跳过：$($_.Exception.Message)"
+                }
+            }
+        }
+    }
+    finally {
+        $roundStartedAt.Stop()
+    }
+
+    [pscustomobject]@{
+        ElapsedSeconds = $roundStartedAt.Elapsed.TotalSeconds
         Interrupted    = $interrupted
     }
 }
@@ -1858,68 +2472,65 @@ function Wait-RandomDelay {
     )
     $waitStartedAt = [System.Diagnostics.Stopwatch]::StartNew()
 
-    $movementSeconds = 0
-    if ($EnableIdleMouseMove -and $seconds -gt 1) {
-        $maximumMovement = [Math]::Min($IdleMouseMoveMaxSeconds, $seconds - 1)
-        $minimumMovement = [Math]::Min($IdleMouseMoveMinSeconds, $maximumMovement)
-        if ($maximumMovement -ge 1) {
-            $plannedMovement = Get-RandomDelaySeconds `
-                -Minimum $minimumMovement `
-                -Maximum $maximumMovement
-            try {
-                $movement = Invoke-IdleMouseMove `
-                    -TargetWindow $TargetWindow `
-                    -DurationSeconds $plannedMovement
-                $movementSeconds = [int]$movement.ElapsedSeconds
-                $interruptedText = if ($movement.Interrupted) {
-                    '检测到鼠标按键或 Esc，提前结束'
-                }
-                else {
-                    '正常结束并恢复原位置'
-                }
-                Write-Log (
-                    '光标在目标网页区域内随机移动 {0} 秒（计划 {1} 秒），{2}。' -f
-                    $movementSeconds,
-                    $plannedMovement,
-                    $interruptedText
-                )
-            }
-            catch {
-                Write-Warning "光标移动已跳过：$($_.Exception.Message)"
-            }
-        }
-    }
-
-    $scrollSeconds = 0
-    $remainingBeforeScroll = [Math]::Max(0, $seconds - $movementSeconds)
-    if ($EnableIdleScroll -and $remainingBeforeScroll -gt 1) {
-        $maximumScrollDuration = [Math]::Min(
-            $IdleScrollMaxDurationSeconds,
-            $remainingBeforeScroll - 1
+    if (($EnableIdleMouseMove -or $EnableIdleScroll) -and $seconds -gt 1) {
+        $plannedRounds = $script:RandomGenerator.Next(
+            $IdleActivityRoundMin,
+            $IdleActivityRoundMax + 1
         )
-        if ($maximumScrollDuration -ge 1) {
-            try {
-                $scroll = Invoke-IdleMouseScroll `
-                    -TargetWindow $TargetWindow `
-                    -MaximumDurationSeconds $maximumScrollDuration
-                $scrollSeconds = [int]$scroll.ElapsedSeconds
-                $scrollEndText = if ($scroll.Interrupted) {
-                    '因窗口失焦、坐标越界或检测到用户输入而提前结束'
-                }
-                else {
-                    '正常结束'
-                }
-                Write-Log (
-                    '目标网页等待期间随机滚动滚轮 {0} 次（上滑 {1} 次、下滑 {2} 次，约 {3} 秒），{4}。' -f
-                    $scroll.Events,
-                    $scroll.UpEvents,
-                    $scroll.DownEvents,
-                    $scrollSeconds,
-                    $scrollEndText
-                )
+        Write-Log "本次等待将随机执行 $plannedRounds 组空闲活动。"
+
+        for ($round = 1; $round -le $plannedRounds; $round++) {
+            $remainingSeconds = $seconds - $waitStartedAt.Elapsed.TotalSeconds
+            if ($remainingSeconds -le 1) {
+                break
             }
-            catch {
-                Write-Warning "滚轮操作已跳过：$($_.Exception.Message)"
+
+            $roundsLeft = $plannedRounds - $round + 1
+            $reservedSeconds = [Math]::Max(
+                0,
+                ($roundsLeft - 1) * ($IdleActivityPauseMinMilliseconds / 1000.0)
+            )
+            $roundBudget = [int][Math]::Floor(
+                ($remainingSeconds - $reservedSeconds) / $roundsLeft
+            )
+            if ($roundBudget -lt 1) {
+                break
+            }
+
+            $activity = Invoke-IdleActivityRound `
+                -TargetWindow $TargetWindow `
+                -RoundNumber $round `
+                -RoundCount $plannedRounds `
+                -MaximumDurationSeconds $roundBudget
+            if ($activity.Interrupted) {
+                break
+            }
+
+            if ($round -lt $plannedRounds) {
+                $remainingMilliseconds = [int](
+                    ($seconds * 1000) - $waitStartedAt.Elapsed.TotalMilliseconds
+                )
+                $futureRounds = $plannedRounds - $round
+                $minimumReservedMilliseconds = (
+                    $futureRounds * $IdleActivityPauseMinMilliseconds
+                )
+                $maximumPause = [Math]::Min(
+                    $IdleActivityPauseMaxMilliseconds,
+                    $remainingMilliseconds - $minimumReservedMilliseconds
+                )
+                if ($maximumPause -ge $IdleActivityPauseMinMilliseconds) {
+                    $pauseMilliseconds = $script:RandomGenerator.Next(
+                        $IdleActivityPauseMinMilliseconds,
+                        $maximumPause + 1
+                    )
+                    Write-Log (
+                        '空闲活动第 {0}/{1} 组结束，暂停 {2:0.0} 秒后执行下一组。' -f
+                        $round,
+                        $plannedRounds,
+                        ($pauseMilliseconds / 1000.0)
+                    )
+                    Wait-WithEscapeCheck -Milliseconds $pauseMilliseconds
+                }
             }
         }
     }
@@ -1928,7 +2539,7 @@ function Wait-RandomDelay {
         ($seconds * 1000) - $waitStartedAt.Elapsed.TotalMilliseconds
     )
     if ($remainingMilliseconds -gt 0) {
-        Start-Sleep -Milliseconds $remainingMilliseconds
+        Wait-WithEscapeCheck -Milliseconds $remainingMilliseconds
     }
     $waitStartedAt.Stop()
 }
@@ -2000,14 +2611,20 @@ if (-not $instanceMutex.WaitOne(0)) {
 }
 
 try {
+if ($SelfCheckOnly) {
+    $ready = Invoke-StartupSelfCheck -Url $TopicUrl
+    Write-Host (
+        '自检完成：目标窗口“{0}”，识图窗口“{1}”。' -f
+        $ready.TargetWindow.Current.Name,
+        $ready.RecognizerWindow.Current.Name
+    ) -ForegroundColor Green
+    return
+}
+
 if ($TestRecognizer) {
-    $targetWindow = Get-TargetWindowElement
-    Navigate-TargetTopic -TargetWindow $targetWindow -Url $TopicUrl
-    $recognizerWindow = Get-RecognizerWindowElement
-    Arrange-WorkflowWindows `
-        -TargetWindow $targetWindow `
-        -RecognizerWindow $recognizerWindow
-    Scroll-ToForm -TargetWindow $targetWindow
+    $ready = Invoke-StartupSelfCheck -Url $TopicUrl
+    $targetWindow = $ready.TargetWindow
+    $recognizerWindow = $ready.RecognizerWindow
 
     $testImagePath = Join-Path $env:TEMP 'captcha-recognition-test.png'
     try {
@@ -2046,16 +2663,13 @@ Write-Log (
 Write-Log '请保持 target page 与识图 AI 窗口已登录并取消最小化。'
 
 try {
-    $targetWindow = Get-TargetWindowElement
-    Navigate-TargetTopic -TargetWindow $targetWindow -Url $TopicUrl
-
-    Arrange-WorkflowWindows `
-        -TargetWindow (Get-TargetWindowElement) `
-        -RecognizerWindow (Get-RecognizerWindowElement)
+    $ready = Invoke-StartupSelfCheck -Url $TopicUrl
+    $targetWindow = $ready.TargetWindow
 
     $consecutiveFailures = 0
 
     for ($number = $StartNumber; $number -le $EndNumber; $number++) {
+        Assert-WorkflowNotStopped
         $text = $replies[$number - 1]
         $success = $false
         $attempt = 0
@@ -2087,7 +2701,8 @@ try {
                 }
 
                 Write-Log "第 $number 条第 $attempt 次：识图 AI 返回 $code，提交中。"
-                Activate-Window -Window $targetWindow
+                [void](Activate-Window -Window $targetWindow)
+                $previousError = Get-FormError -TargetWindow $targetWindow
                 Save-Progress `
                     -NextNumber $number `
                     -Status 'Submitting' `
@@ -2099,7 +2714,8 @@ try {
                 $outcome = Wait-ReplyOutcome `
                     -TargetWindow $targetWindow `
                     -Text $text `
-                    -TimeoutSeconds 10
+                    -PreviousError $previousError `
+                    -TimeoutSeconds $ReplyOutcomeTimeoutSeconds
 
                 if ($outcome.Status -eq 'Success') {
                     $success = $true
@@ -2114,24 +2730,22 @@ try {
                 }
 
                 if ($outcome.Status -eq 'Uncertain') {
+                    $failureMessage = '提交结果不确定，自动重新发送本条'
+                    Write-Log "第 $number 条提交结果不确定，将自动重新发送本条。"
                     Save-Progress `
                         -NextNumber $number `
-                        -Status 'Uncertain' `
+                        -Status 'RetryableFailure' `
                         -CurrentNumber $number `
                         -Attempt $attempt
-                    $uncertainException = [System.Exception]::new(
-                        "第 $number 条提交结果不确定：$($outcome.Error)。请检查页面后按提示确认。"
-                    )
-                    $uncertainException.Data['StopWorkflow'] = $true
-                    throw $uncertainException
                 }
-
-                $failureMessage = $outcome.Error
-                Save-Progress `
-                    -NextNumber $number `
-                    -Status 'RetryableFailure' `
-                    -CurrentNumber $number `
-                    -Attempt $attempt
+                else {
+                    $failureMessage = $outcome.Error
+                    Save-Progress `
+                        -NextNumber $number `
+                        -Status 'RetryableFailure' `
+                        -CurrentNumber $number `
+                        -Attempt $attempt
+                }
             }
             catch {
                 if ($_.Exception.Data['StopWorkflow'] -eq $true) {

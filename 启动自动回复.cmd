@@ -11,5 +11,4 @@ set "EXIT_CODE=%ERRORLEVEL%"
 
 echo.
 echo Workflow finished. Exit code: %EXIT_CODE%
-pause
 exit /b %EXIT_CODE%

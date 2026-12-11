@@ -23,6 +23,10 @@
   "IdleScrollMaxDurationSeconds": 6,
   "IdleScrollMinIntervalMilliseconds": 350,
   "IdleScrollMaxIntervalMilliseconds": 1200,
+  "IdleActivityRoundMin": 2,
+  "IdleActivityRoundMax": 4,
+  "IdleActivityPauseMinMilliseconds": 3000,
+  "IdleActivityPauseMaxMilliseconds": 8000,
   "RecognizerTimeoutSeconds": 120,
   "RecognizerWindowTitleLike": "",
   "RecognizerInputAutomationId": "",
@@ -37,7 +41,15 @@
   "CaptchaInputAutomationId": "code_1",
   "SubmitButtonAutomationId": "submit_1",
   "FormErrorAutomationId": "error_1",
+  "FormErrorTextRegex": "验证码错误|验证码不正确|验证码已失效|请输入验证码|提交失败|发布失败|内容不能为空",
+  "ReplyOutcomeTimeoutSeconds": 30,
+  "StartupSelfCheckAttempts": 12,
+  "StartupSelfCheckRetrySeconds": 5,
   "FormTitleText": "发布回复",
   "FormEditorOffsetX": 500,
-  "FormEditorOffsetY": 260
+  "FormEditorOffsetY": 260,
+  "ConsoleOverlayWidthPercent": 90,
+  "ConsoleOverlayHeightPixels": 300,
+  "ConsoleOverlayTopPixels": 16,
+  "ConsoleOverlayOpacityPercent": 92
 }
