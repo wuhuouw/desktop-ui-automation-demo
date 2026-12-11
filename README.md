@@ -4,15 +4,35 @@
 
 **A Windows PowerShell workflow for controlled desktop automation.**
 
+**Version 3.0**
+
 ![Version](https://img.shields.io/badge/version-3.0-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=flat-square)
 
 </div>
 
-> [!IMPORTANT]
-> Use this project only with explicit authorization and in compliance with
-> applicable laws, platform rules, and terms of service.
+> [!CAUTION]
+> **Authorized use only**
+>
+> This project performs real mouse and keyboard actions against desktop
+> applications and can publish content under the account active in the target
+> browser. Use it only on systems, accounts, pages, and services that you own or
+> have explicit permission to automate. You are solely responsible for the
+> configuration, content, timing, and legal basis of every execution.
+>
+> Do not use this project for unauthorized access, account takeover, access-control
+> bypass, CAPTCHA circumvention, rate-limit evasion, bulk spam, engagement
+> manipulation, fraud, harassment, privacy violations, collection of personal
+> data, or any activity that violates applicable law, platform rules, or service
+> terms.
+>
+> Automation may cause duplicate submissions, incorrect content, account
+> restrictions, suspension, or other irreversible effects. Review every code
+> change, configuration value, comment file, and target environment before
+> running the workflow. Stop immediately if the target page, account state, or
+> execution result is unexpected. If you do not accept these responsibilities,
+> do not run this project.
 
 ## Overview
 
