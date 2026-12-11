@@ -4,9 +4,9 @@
 
 **A Windows PowerShell workflow for controlled desktop automation.**
 
-**Version 3.0**
+**Version 4.0**
 
-![Version](https://img.shields.io/badge/version-3.0-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-4.0-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=flat-square)
 
@@ -68,7 +68,7 @@ recognizer window, and permission to control the mouse and keyboard.
 ## Quick Start
 
 1. Sign in to the target page and recognizer window.
-2. Run `Scripts\编辑配置和评论.cmd`, then review and save both configuration files.
+2. Run `配置设置.cmd` and choose the settings to change from the Chinese menu.
 3. Optionally run `Scripts\测试识图功能.cmd` to test recognition without publishing.
 4. Run `启动自动回复.cmd`.
 5. Enter the target URL and a keyword from the recognizer window title.
@@ -87,6 +87,14 @@ The main settings are in `Config\config.json`:
 - `ConsoleOverlay*` settings control the CMD overlay’s size, position, and opacity.
 
 Invalid values are rejected with a clear startup error.
+
+`配置设置.cmd` provides a Chinese menu for common settings. It validates
+ranges, rejects conflicting minimum/maximum values, and saves atomically without
+changing the English JSON keys used by the automation script. The same menu can
+view, add, modify, or delete comments directly in CMD without opening Notepad.
+Every field in `config.json`, including URLs, window selectors, Automation IDs,
+error patterns, form offsets, self-check settings, and legacy compatibility
+fields, is editable through the CMD menu.
 
 `Config\comments.txt` is a local-only file and is ignored by Git. A fresh clone
 creates it from `Config\comments.example.txt` when the editor launcher runs.
