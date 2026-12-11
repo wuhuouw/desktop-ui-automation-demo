@@ -34,6 +34,22 @@
 > execution result is unexpected. If you do not accept these responsibilities,
 > do not run this project.
 
+## Legal Responsibility
+
+No license, permission, or authorization to access, automate, or publish on any
+third-party system is granted by this repository. Before use, obtain documented
+authorization from the system owner and from the owner of the account that will
+be operated. Authorization to access a page does not automatically authorize
+automated posting, data collection, or large-scale interaction.
+
+To the maximum extent permitted by applicable law, users accept full and sole
+responsibility for all civil, administrative, regulatory, and criminal
+consequences arising from their use or misuse of this project. This includes
+claims, penalties, losses, account actions, service interruptions, content
+removal, reputational harm, and third-party damages. The authors and contributors
+disclaim responsibility for any unauthorized, unlawful, negligent, or prohibited
+use and do not provide legal advice.
+
 ## Overview
 
 This project is a Windows desktop automation example. It captures a CAPTCHA from
