@@ -4,7 +4,7 @@
 
 **A Windows PowerShell workflow for controlled desktop automation.**
 
-![Version](https://img.shields.io/badge/version-2.0-2563EB?style=flat-square)
+![Version](https://img.shields.io/badge/version-3.0-2563EB?style=flat-square)
 ![Platform](https://img.shields.io/badge/platform-Windows-0078D4?style=flat-square)
 ![PowerShell](https://img.shields.io/badge/PowerShell-5.1%2B-5391FE?style=flat-square)
 
