@@ -72,6 +72,9 @@ The main settings are in `Config\config.json`:
 
 Invalid values are rejected with a clear startup error.
 
+`Config\comments.txt` is a local-only file and is ignored by Git. A fresh clone
+creates it from `Config\comments.example.txt` when the editor launcher runs.
+
 ## Automatic Execution
 
 The startup check verifies the browser, recognizer, form, CAPTCHA image, input,
@@ -99,7 +102,8 @@ progress.
 
 The repository contains no credentials, cookies, tokens, or personal data. The
 URL and recognizer keyword are requested at runtime and are not saved by the
-workflow.
+workflow. Local target and comment configuration files are excluded from source
+control.
 
 Automation depends on page accessibility and selectors. Layout changes,
 pagination, delayed loading, focus restrictions, or CAPTCHA errors may interrupt

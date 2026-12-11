@@ -16,7 +16,8 @@
 │  └─ auto-reply.ps1
 ├─ Config
 │  ├─ config.json
-│  └─ comments.txt
+│  ├─ comments.example.txt
+│  └─ comments.txt（本地文件，不上传）
 └─ Records
    ├─ progress.json
    └─ reply.log
