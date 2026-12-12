@@ -118,8 +118,12 @@ param(
     [ValidateRange(200, 10000)]
     [int]$RecognizerSendDelayMilliseconds = 3000,
     [string]$TopicUrl,
+    [string[]]$TopicUrls,
+    [int]$TopicUrlCount = 0,
+    [int]$CommentsPerTopic = 0,
     [string]$ConfigPath,
     [string]$CommentsPath,
+    [string]$TopicHistoryPath,
 
     [string]$LogPath,
     [string]$ProgressPath,
@@ -136,6 +140,35 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $script:TargetWindowHandle = [IntPtr]::Zero
 $script:RunId = Get-Date -Format 'yyyyMMdd-HHmmss'
+$script:StatusTopicNumber = 0
+$script:StatusTopicCount = 1
+
+function Set-WorkflowStatus {
+    param(
+        [AllowNull()][Nullable[int]]$CurrentNumber,
+        [Parameter(Mandatory)][string]$Status
+    )
+
+    $progressText = if ($null -ne $CurrentNumber) {
+        "第 $CurrentNumber / $EndNumber 条"
+    }
+    else {
+        "共 $EndNumber 条"
+    }
+    $topicText = if ($script:StatusTopicCount -gt 1 -and
+        $script:StatusTopicNumber -ge 1) {
+        "话题 $($script:StatusTopicNumber)/$($script:StatusTopicCount) | "
+    }
+    else {
+        ''
+    }
+
+    try {
+        [Console]::Title = "自动回复 | $topicText$progressText | $Status"
+    }
+    catch {
+    }
+}
 
 $programDirectory = Split-Path -Parent $PSCommandPath
 if ((Split-Path -Leaf $programDirectory) -eq 'Program') {
@@ -155,12 +188,74 @@ if ([string]::IsNullOrWhiteSpace($ProgressPath)) {
 if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
     $ConfigPath = Join-Path $baseDirectory 'Config\config.json'
 }
+if ([string]::IsNullOrWhiteSpace($TopicHistoryPath)) {
+    $TopicHistoryPath = Join-Path $baseDirectory 'Config\recent-topics.json'
+}
+
+function Read-TopicHistory {
+    if (-not (Test-Path -LiteralPath $TopicHistoryPath)) {
+        return $null
+    }
+
+    try {
+        $history = Get-Content -LiteralPath $TopicHistoryPath -Raw -Encoding UTF8 |
+            ConvertFrom-Json
+        $urls = @(
+            $history.TopicUrls |
+                ForEach-Object { ([string]$_).Trim() } |
+                Where-Object { $_ -match '^https?://' }
+        )
+        if ($urls.Count -eq 0) {
+            return $null
+        }
+
+        $savedAt = if ($null -ne $history.PSObject.Properties['SavedAt']) {
+            [string]$history.SavedAt
+        }
+        else {
+            '时间未知'
+        }
+        return [pscustomobject]@{
+            SavedAt   = $savedAt
+            TopicUrls = $urls
+        }
+    }
+    catch {
+        Write-Warning "网址历史文件无效，将重新询问网址：$($_.Exception.Message)"
+        return $null
+    }
+}
+
+function Save-TopicHistory {
+    param([Parameter(Mandatory)][string[]]$Urls)
+
+    $state = [pscustomobject]@{
+        SavedAt   = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+        TopicUrls = @($Urls)
+    }
+    $temporaryPath = "$TopicHistoryPath.tmp"
+    [System.IO.File]::WriteAllText(
+        $temporaryPath,
+        ($state | ConvertTo-Json -Depth 4),
+        [System.Text.UTF8Encoding]::new($false)
+    )
+    Move-Item -LiteralPath $temporaryPath -Destination $TopicHistoryPath -Force
+}
+
 if (Test-Path -LiteralPath $ConfigPath) {
     $config = Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
     if (-not $PSBoundParameters.ContainsKey('TopicUrl') -and
         $null -ne $config.PSObject.Properties['TopicUrl']) {
         $TopicUrl = [string]$config.TopicUrl
+    }
+    if (-not $PSBoundParameters.ContainsKey('TopicUrlCount') -and
+        $null -ne $config.PSObject.Properties['TopicUrlCount']) {
+        $TopicUrlCount = [int]$config.TopicUrlCount
+    }
+    if (-not $PSBoundParameters.ContainsKey('CommentsPerTopic') -and
+        $null -ne $config.PSObject.Properties['CommentsPerTopic']) {
+        $CommentsPerTopic = [int]$config.CommentsPerTopic
     }
     if (-not $PSBoundParameters.ContainsKey('StartNumber') -and
         $null -ne $config.PSObject.Properties['StartNumber']) {
@@ -441,6 +536,12 @@ if ($StartupSelfCheckAttempts -lt 1 -or $StartupSelfCheckAttempts -gt 100) {
 if ($StartupSelfCheckRetrySeconds -lt 1 -or $StartupSelfCheckRetrySeconds -gt 60) {
     throw '启动自检重试间隔无效：应满足 1 <= StartupSelfCheckRetrySeconds <= 60。'
 }
+if ($TopicUrlCount -lt 0 -or $TopicUrlCount -gt 100) {
+    throw '准备输入的网址数量无效：应满足 0 <= TopicUrlCount <= 100。'
+}
+if ($CommentsPerTopic -lt 0 -or $CommentsPerTopic -gt 500) {
+    throw '每个话题连续评论数量无效：应满足 0 <= CommentsPerTopic <= 500。'
+}
 if ($ConsoleOverlayWidthPercent -lt 30 -or $ConsoleOverlayWidthPercent -gt 100) {
     throw 'CMD 覆盖层宽度无效：应满足 30 <= ConsoleOverlayWidthPercent <= 100。'
 }
@@ -467,10 +568,155 @@ else {
 }
 
 if (-not $DryRun -and -not $TestFailureInjection) {
-    if ([string]::IsNullOrWhiteSpace($TopicUrl)) {
-        do {
-            $TopicUrl = (Read-Host '请输入目标话题网址').Trim()
-        } while ($TopicUrl -notmatch '^https?://')
+    $topicUrlList = @()
+    $saveHistory = $false
+    $diagnosticMode = $TestRecognizer -or $SelfCheckOnly
+    $requestedTopicCount = if ($diagnosticMode) {
+        1
+    }
+    elseif ($TopicUrlCount -gt 0) {
+        $TopicUrlCount
+    }
+    else {
+        1
+    }
+
+    if ($null -ne $TopicUrls) {
+        foreach ($url in $TopicUrls) {
+            if (-not [string]::IsNullOrWhiteSpace($url)) {
+                $topicUrlList += $url.Trim()
+            }
+        }
+    }
+    if ($topicUrlList.Count -eq 0 -and
+        $TopicUrlCount -le 0 -and
+        -not [string]::IsNullOrWhiteSpace($TopicUrl)) {
+        $topicUrlList = @($TopicUrl.Trim())
+    }
+
+    if ($topicUrlList.Count -eq 0 -and -not $diagnosticMode) {
+        $history = Read-TopicHistory
+        if ($null -ne $history) {
+            if ($history.TopicUrls.Count -eq $requestedTopicCount) {
+                Write-Host ''
+                Write-Host (
+                    '检测到上次输入的 {0} 个网址（保存时间：{1}）：' -f
+                    $history.TopicUrls.Count,
+                    $history.SavedAt
+                ) -ForegroundColor Cyan
+                for ($historyIndex = 0;
+                    $historyIndex -lt $history.TopicUrls.Count;
+                    $historyIndex++) {
+                    Write-Host (
+                        '  {0}. {1}' -f
+                        ($historyIndex + 1),
+                        $history.TopicUrls[$historyIndex]
+                    )
+                }
+
+                while ($true) {
+                    $historyChoice = (
+                        Read-Host '[1] 使用上次网址并开始  [2] 重新输入网址  [0] 取消'
+                    ).Trim()
+                    if ($historyChoice -eq '1') {
+                        $topicUrlList = @($history.TopicUrls)
+                        break
+                    }
+                    if ($historyChoice -eq '2') {
+                        $saveHistory = $true
+                        break
+                    }
+                    if ($historyChoice -eq '0') {
+                        throw '用户取消了本次启动。'
+                    }
+                    Write-Warning '请输入 1、2 或 0。'
+                }
+            }
+            else {
+                Write-Warning (
+                    '上次保存了 {0} 个网址，但当前配置要求输入 {1} 个，将重新输入。' -f
+                    $history.TopicUrls.Count,
+                    $requestedTopicCount
+                )
+                $saveHistory = $true
+            }
+        }
+        else {
+            $saveHistory = $true
+        }
+    }
+
+    if ($topicUrlList.Count -eq 0) {
+        if (-not $diagnosticMode) {
+            $saveHistory = $true
+        }
+        Write-Host (
+            '请依次输入 {0} 个目标话题网址。' -f
+            $requestedTopicCount
+        ) -ForegroundColor Cyan
+        Write-Host '每行一个网址，重复或无效网址会被忽略。'
+        while ($topicUrlList.Count -lt $requestedTopicCount) {
+            $urlInput = (
+                Read-Host (
+                    '目标话题网址 {0}/{1}' -f
+                    ($topicUrlList.Count + 1),
+                    $requestedTopicCount
+                )
+            ).Trim()
+            if ([string]::IsNullOrWhiteSpace($urlInput)) {
+                Write-Warning '网址不能为空。'
+                continue
+            }
+            foreach ($candidate in @($urlInput -split '[;；]')) {
+                $candidate = $candidate.Trim()
+                if ($candidate -notmatch '^https?://') {
+                    Write-Warning "网址格式无效，已忽略：$candidate"
+                    continue
+                }
+                if ($topicUrlList -notcontains $candidate) {
+                    $topicUrlList += $candidate
+                    if ($topicUrlList.Count -ge $requestedTopicCount) {
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    $validatedUrls = @()
+    foreach ($url in $topicUrlList) {
+        $url = $url.Trim()
+        if ($url -match '^https?://' -and $validatedUrls -notcontains $url) {
+            $validatedUrls += $url
+        }
+    }
+    if ($validatedUrls.Count -eq 0) {
+        throw '未输入有效的目标话题网址。'
+    }
+    $TopicUrls = @($validatedUrls)
+    $TopicUrl = $TopicUrls[0]
+    if ($saveHistory -and $TopicUrls.Count -eq $requestedTopicCount) {
+        Save-TopicHistory -Urls $TopicUrls
+        Write-Host (
+            '已保存本次输入的 {0} 个网址。' -f
+            $TopicUrls.Count
+        ) -ForegroundColor Green
+    }
+
+    if (-not $TestRecognizer -and
+        -not $SelfCheckOnly -and
+        $CommentsPerTopic -le 0) {
+        while ($true) {
+            $batchInput = (Read-Host '每个话题连续发送的评论数量').Trim()
+            $parsedBatch = 0
+            if ([int]::TryParse($batchInput, [ref]$parsedBatch) -and
+                $parsedBatch -ge 1 -and
+                $parsedBatch -le 500) {
+                break
+            }
+            Write-Warning '请输入 1-500 之间的整数。'
+        }
+        $CommentsPerTopic = $parsedBatch
     }
 
     if ([string]::IsNullOrWhiteSpace($RecognizerWindowTitleLike)) {
@@ -481,6 +727,25 @@ if (-not $DryRun -and -not $TestFailureInjection) {
             $RecognizerWindowTitleLike = "*$RecognizerWindowTitleLike*"
         }
     }
+}
+
+if ($null -eq $TopicUrls) {
+    $TopicUrls = @()
+}
+else {
+    $TopicUrls = @($TopicUrls)
+}
+if ($TopicUrls.Count -eq 0 -and
+    -not [string]::IsNullOrWhiteSpace($TopicUrl)) {
+    $TopicUrls = @($TopicUrl)
+}
+$TopicCount = $TopicUrls.Count
+if ($TopicCount -gt 0) {
+    $TopicUrl = $TopicUrls[0]
+    $script:ActiveTopicUrl = $TopicUrls[0]
+}
+else {
+    $script:ActiveTopicUrl = $TopicUrl
 }
 
 if (-not [string]::IsNullOrWhiteSpace($TargetWindowTitleLike) -and
@@ -524,8 +789,35 @@ if ($ResetProgress -and (Test-Path -LiteralPath $ProgressPath)) {
     [System.IO.File]::Delete($ProgressPath)
 }
 
+if (-not $TestRecognizer -and
+    -not $TestFailureInjection -and
+    -not $SelfCheckOnly -and
+    -not $DryRun -and
+    $CommentsPerTopic -lt 1) {
+    throw '每个话题连续发送的评论数量必须大于 0。'
+}
+$scheduleCommentsPerTopic = if ($CommentsPerTopic -ge 1) {
+    $CommentsPerTopic
+}
+else {
+    1
+}
+
 if ($replies.Count -gt 0) {
-    $hashSource = $TopicUrl + "`n" + ($replies -join "`n")
+    $scheduleStartNumber = $StartNumber
+    $resumeTopicIndex = 0
+    $topicHashSource = if ($TopicCount -gt 0) {
+        $TopicUrls -join "`n"
+    }
+    else {
+        $TopicUrl
+    }
+    $hashSource = (
+        $topicHashSource +
+        "`ncomments-per-topic=$scheduleCommentsPerTopic" +
+        "`nstart=$StartNumber`nend=$EndNumber`n" +
+        ($replies -join "`n")
+    )
     $hashBytes = [System.Text.Encoding]::UTF8.GetBytes($hashSource)
     $sha256 = [System.Security.Cryptography.SHA256]::Create()
     try {
@@ -566,6 +858,9 @@ if ($replies.Count -gt 0) {
             else {
                 0
             }
+            if ($null -ne $progress.PSObject.Properties['ScheduleStartNumber']) {
+                $scheduleStartNumber = [int]$progress.ScheduleStartNumber
+            }
 
             if ($resumeStatus -in @('Submitting', 'Uncertain') -and
                 $currentNumber -gt 0) {
@@ -579,6 +874,13 @@ if ($replies.Count -gt 0) {
             if ($resumeNumber -ge 1 -and $resumeNumber -gt $StartNumber) {
                 $StartNumber = $resumeNumber
             }
+            if ($TopicCount -gt 0) {
+                $commentOffset = [Math]::Max(0, $StartNumber - $scheduleStartNumber)
+                $resumeTopicIndex = (
+                    [Math]::Floor($commentOffset / $scheduleCommentsPerTopic) %
+                    $TopicCount
+                )
+            }
         }
     }
 
@@ -586,6 +888,12 @@ if ($replies.Count -gt 0) {
         Write-Host '配置范围内的评论已经全部发送完成。' -ForegroundColor Green
         return
     }
+    $script:InitialTopicIndex = [int](
+        [Math]::Max(
+            0,
+            $resumeTopicIndex % [Math]::Max(1, $TopicCount)
+        )
+    )
 }
 
 if ($replies.Count -lt 1) {
@@ -621,7 +929,22 @@ if ($DryRun) {
     }
     else {
         for ($i = $StartNumber; $i -le $EndNumber; $i++) {
-            '{0:D2}. [{1,2}] {2}' -f $i, $replies[$i - 1].Length, $replies[$i - 1]
+            if ($TopicCount -gt 0 -and $scheduleCommentsPerTopic -ge 1) {
+                $previewTopicIndex = (
+                    [Math]::Floor(
+                        ($i - $scheduleStartNumber) / $scheduleCommentsPerTopic
+                    ) % $TopicCount
+                )
+                '{0:D2}. [话题 {1}/{2}] [{3,2}] {4}' -f
+                    $i,
+                    ($previewTopicIndex + 1),
+                    $TopicCount,
+                    $replies[$i - 1].Length,
+                    $replies[$i - 1]
+            }
+            else {
+                '{0:D2}. [{1,2}] {2}' -f $i, $replies[$i - 1].Length, $replies[$i - 1]
+            }
         }
     }
     return
@@ -848,7 +1171,11 @@ function Save-Progress {
         )]
         [string]$Status = 'Processing',
         [int]$CurrentNumber = 0,
-        [int]$Attempt = 0
+        [int]$Attempt = 0,
+        [int]$TopicIndex = 0,
+        [int]$TopicCount = 0,
+        [int]$CommentsPerTopic = 0,
+        [int]$ScheduleStartNumber = 0
     )
 
     $state = [pscustomobject]@{
@@ -857,6 +1184,10 @@ function Save-Progress {
         Status     = $Status
         CurrentNumber = $CurrentNumber
         Attempt    = $Attempt
+        TopicIndex = $TopicIndex
+        TopicCount = $TopicCount
+        CommentsPerTopic = $CommentsPerTopic
+        ScheduleStartNumber = $ScheduleStartNumber
         UpdatedAt  = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
     }
     $temporaryPath = "$ProgressPath.tmp"
@@ -961,9 +1292,9 @@ function Get-TargetWindowElement {
     $fallback = $null
     $urlMatchedWindow = $null
     $targetUri = $null
-    if (-not [string]::IsNullOrWhiteSpace($TopicUrl)) {
+    if (-not [string]::IsNullOrWhiteSpace($script:ActiveTopicUrl)) {
         try {
-            $targetUri = [Uri]$TopicUrl
+            $targetUri = [Uri]$script:ActiveTopicUrl
         }
         catch {
         }
@@ -2652,9 +2983,11 @@ catch {
 }
 
 Write-Log (
-    '开始执行：第 {0} 条至第 {1} 条；成功间隔 {2}-{3} 秒，失败间隔 {4}-{5} 秒。' -f
+    '开始执行：第 {0} 条至第 {1} 条；话题 {2} 个，每个连续 {3} 条；成功间隔 {4}-{5} 秒，失败间隔 {6}-{7} 秒。' -f
     $StartNumber,
     $EndNumber,
+    $TopicCount,
+    $scheduleCommentsPerTopic,
     $IntervalMinSeconds,
     $IntervalMaxSeconds,
     $FailedDelayMinSeconds,
@@ -2663,21 +2996,62 @@ Write-Log (
 Write-Log '请保持 target page 与识图 AI 窗口已登录并取消最小化。'
 
 try {
-    $ready = Invoke-StartupSelfCheck -Url $TopicUrl
-    $targetWindow = $ready.TargetWindow
-
     $consecutiveFailures = 0
+    $number = $StartNumber
+    $topicIndex = $script:InitialTopicIndex
+    Set-WorkflowStatus -CurrentNumber $null -Status '准备开始'
 
-    for ($number = $StartNumber; $number -le $EndNumber; $number++) {
+    while ($number -le $EndNumber) {
+        $topicIndex = $topicIndex % $TopicCount
+        $currentTopicUrl = $TopicUrls[$topicIndex]
+        $batchStartNumber = $number
+        $batchEndNumber = [Math]::Min(
+            $EndNumber,
+            $batchStartNumber + $scheduleCommentsPerTopic - 1
+        )
+        $script:ActiveTopicUrl = $currentTopicUrl
+
+        $topicNumber = $topicIndex + 1
+        $script:StatusTopicNumber = $topicNumber
+        $script:StatusTopicCount = $TopicCount
+        Set-WorkflowStatus `
+            -CurrentNumber $batchStartNumber `
+            -Status '正在自检'
+        Write-Host (
+            '正在处理话题 {0} / {1}：第 {2}-{3} 条评论' -f
+            $topicNumber,
+            $TopicCount,
+            $batchStartNumber,
+            $batchEndNumber
+        ) -ForegroundColor Cyan
+        Write-Log (
+            '正在处理话题 {0}/{1}，本批评论第 {2}-{3} 条。' -f
+            $topicNumber,
+            $TopicCount,
+            $batchStartNumber,
+            $batchEndNumber
+        )
+
+        $ready = Invoke-StartupSelfCheck -Url $currentTopicUrl
+        $targetWindow = $ready.TargetWindow
+
+        for ($number = $batchStartNumber; $number -le $batchEndNumber; $number++) {
         Assert-WorkflowNotStopped
         $text = $replies[$number - 1]
         $success = $false
         $attempt = 0
 
+        Set-WorkflowStatus -CurrentNumber $number -Status '开始处理'
+        Write-Host (
+            '当前进度：第 {0} / {1} 条' -f
+            $number,
+            $EndNumber
+        ) -ForegroundColor Cyan
         Write-Log ("第 {0:D2} 条开始：{1}" -f $number, $text)
 
         while (-not $success) {
             $attempt++
+            Set-WorkflowStatus -CurrentNumber $number -Status "第 $attempt 次尝试"
             $imagePath = Join-Path $env:TEMP ("captcha-{0:D2}-{1}.png" -f $number, $attempt)
             $failureMessage = $null
             try {
@@ -2685,7 +3059,11 @@ try {
                     -NextNumber $number `
                     -Status 'Processing' `
                     -CurrentNumber $number `
-                    -Attempt $attempt
+                    -Attempt $attempt `
+                    -TopicIndex $topicIndex `
+                    -TopicCount $TopicCount `
+                    -CommentsPerTopic $scheduleCommentsPerTopic `
+                    -ScheduleStartNumber $scheduleStartNumber
                 $targetWindow = Get-TargetWindowElement
                 $recognizerWindow = Get-RecognizerWindowElement
                 Scroll-ToForm -TargetWindow $targetWindow
@@ -2701,13 +3079,18 @@ try {
                 }
 
                 Write-Log "第 $number 条第 $attempt 次：识图 AI 返回 $code，提交中。"
+                Set-WorkflowStatus -CurrentNumber $number -Status '正在提交'
                 [void](Activate-Window -Window $targetWindow)
                 $previousError = Get-FormError -TargetWindow $targetWindow
                 Save-Progress `
                     -NextNumber $number `
                     -Status 'Submitting' `
                     -CurrentNumber $number `
-                    -Attempt $attempt
+                    -Attempt $attempt `
+                    -TopicIndex $topicIndex `
+                    -TopicCount $TopicCount `
+                    -CommentsPerTopic $scheduleCommentsPerTopic `
+                    -ScheduleStartNumber $scheduleStartNumber
                 Enter-CaptchaAndSubmit -TargetWindow $targetWindow -Code $code
 
                 $targetWindow = Get-TargetWindowElement
@@ -2720,23 +3103,40 @@ try {
                 if ($outcome.Status -eq 'Success') {
                     $success = $true
                     $consecutiveFailures = 0
+                    Set-WorkflowStatus -CurrentNumber $number -Status '发布成功'
                     Write-Log "第 $number 条发布成功。"
+                    $nextTopicIndex = if ($number -eq $batchEndNumber -and
+                        $number -lt $EndNumber) {
+                        ($topicIndex + 1) % $TopicCount
+                    }
+                    else {
+                        $topicIndex
+                    }
                     Save-Progress `
                         -NextNumber ($number + 1) `
                         -Status 'Success' `
                         -CurrentNumber $number `
-                        -Attempt $attempt
+                        -Attempt $attempt `
+                        -TopicIndex $nextTopicIndex `
+                        -TopicCount $TopicCount `
+                        -CommentsPerTopic $scheduleCommentsPerTopic `
+                        -ScheduleStartNumber $scheduleStartNumber
                     break
                 }
 
                 if ($outcome.Status -eq 'Uncertain') {
                     $failureMessage = '提交结果不确定，自动重新发送本条'
+                    Set-WorkflowStatus -CurrentNumber $number -Status '结果不确定，准备重发'
                     Write-Log "第 $number 条提交结果不确定，将自动重新发送本条。"
                     Save-Progress `
                         -NextNumber $number `
                         -Status 'RetryableFailure' `
                         -CurrentNumber $number `
-                        -Attempt $attempt
+                        -Attempt $attempt `
+                        -TopicIndex $topicIndex `
+                        -TopicCount $TopicCount `
+                        -CommentsPerTopic $scheduleCommentsPerTopic `
+                        -ScheduleStartNumber $scheduleStartNumber
                 }
                 else {
                     $failureMessage = $outcome.Error
@@ -2744,7 +3144,11 @@ try {
                         -NextNumber $number `
                         -Status 'RetryableFailure' `
                         -CurrentNumber $number `
-                        -Attempt $attempt
+                        -Attempt $attempt `
+                        -TopicIndex $topicIndex `
+                        -TopicCount $TopicCount `
+                        -CommentsPerTopic $scheduleCommentsPerTopic `
+                        -ScheduleStartNumber $scheduleStartNumber
                 }
             }
             catch {
@@ -2771,6 +3175,7 @@ try {
                     throw "连续失败 $consecutiveFailures 次，已停止。请检查页面、识图 AI 登录状态或网络。"
                 }
 
+                Set-WorkflowStatus -CurrentNumber $number -Status '等待后重试'
                 Wait-RandomDelay `
                     -Minimum $FailedDelayMinSeconds `
                     -Maximum $FailedDelayMaxSeconds `
@@ -2780,15 +3185,27 @@ try {
         }
 
         if ($number -lt $EndNumber) {
+            Set-WorkflowStatus -CurrentNumber $number -Status '已成功，等待下一条'
             Wait-RandomDelay `
                 -Minimum $IntervalMinSeconds `
                 -Maximum $IntervalMaxSeconds `
                 -Reason "第 $number 条发布成功" `
                 -TargetWindow $targetWindow
         }
+        }
+        Write-Log (
+            '话题 {0}/{1} 本批完成：第 {2}-{3} 条。' -f
+            $topicNumber,
+            $TopicCount,
+            $batchStartNumber,
+            $batchEndNumber
+        )
+        $topicIndex = ($topicIndex + 1) % $TopicCount
     }
 
     Write-Log "全部完成：已处理到第 $EndNumber 条。"
+    $script:StatusTopicNumber = 0
+    Set-WorkflowStatus -CurrentNumber $EndNumber -Status '全部完成'
 }
 finally {
     if ($null -ne $currentClipboardText) {

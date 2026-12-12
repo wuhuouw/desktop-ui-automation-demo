@@ -71,10 +71,11 @@ recognizer window, and permission to control the mouse and keyboard.
 2. Run `配置设置.cmd` and choose the settings to change from the Chinese menu.
 3. Optionally run `Scripts\测试识图功能.cmd` to test recognition without publishing.
 4. Run `启动自动回复.cmd`.
-5. Enter the target URL and a keyword from the recognizer window title.
+5. Reuse the previously saved URL set or enter the configured number of new URLs.
+6. Enter a keyword from the recognizer window title.
 
-After those two inputs, the workflow runs automatically. No confirmation is
-required during normal operation. Press `Esc` to terminate the entire program.
+After those inputs, the workflow runs automatically. No confirmation is required
+during normal operation. Press `Esc` to terminate the entire program.
 
 ## Configuration
 
@@ -99,10 +100,31 @@ fields, is editable through the CMD menu.
 `Config\comments.txt` is a local-only file and is ignored by Git. A fresh clone
 creates it from `Config\comments.example.txt` when the editor launcher runs.
 
+## Multiple Topics
+
+URLs rotate in the order entered. The comment file is consumed globally without
+repetition. For example, with URLs `A, B, C` and three comments per topic, the
+schedule is `A: 1-3`, `B: 4-6`, `C: 7-9`, `A: 10-12`, and so on.
+
+Configure the expected URL count and comments per topic in `配置设置.cmd` under
+`多话题、网址与窗口识别`. The startup workflow then asks only for that many URLs
+and the recognizer keyword.
+
+Newly entered URLs are saved locally with a timestamp. Later starts display that
+timestamp and URL list, then offer to reuse it, enter a new list, or cancel.
+
+Before every batch, the workflow opens the selected URL, runs its startup check,
+and then sends that batch. Progress stores the next topic index, so interrupted
+runs resume at the correct topic and comment.
+
 ## Automatic Execution
 
 The startup check verifies the browser, recognizer, form, CAPTCHA image, input,
 and submit button. Failed checks are logged and retried automatically.
+
+The CMD window title continuously shows the current comment, total range, and
+state, such as `自动回复 | 第 8 / 50 条 | 正在提交`. A colored progress line is
+also printed whenever the next comment begins.
 
 Between comments, several randomized activity groups move the cursor and use the
 mouse wheel inside the target page. Groups are separated by randomized pauses.
@@ -114,7 +136,8 @@ temporarily hidden for a click and restored afterward.
 
 ## Progress and Recovery
 
-`Records\progress.json` stores a task hash, position, state, and attempt count.
+`Records\progress.json` stores a task hash, position, topic index, batch size,
+state, and attempt count.
 `Records\reply.log` contains runtime logs and should be reviewed before sharing.
 
 If a submission cannot be confirmed within 30 seconds, it is marked retryable
@@ -126,8 +149,8 @@ progress.
 
 The repository contains no credentials, cookies, tokens, or personal data. The
 URL and recognizer keyword are requested at runtime and are not saved by the
-workflow. Local target and comment configuration files are excluded from source
-control.
+workflow. The optional local URL-history file and comment configuration are
+excluded from source control.
 
 Automation depends on page accessibility and selectors. Layout changes,
 pagination, delayed loading, focus restrictions, or CAPTCHA errors may interrupt

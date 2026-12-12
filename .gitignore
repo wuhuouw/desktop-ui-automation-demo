@@ -12,3 +12,4 @@ Records/reply.log
 # Local overrides
 Config/local.*
 Config/comments.txt
+Config/recent-topics.json

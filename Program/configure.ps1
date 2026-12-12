@@ -402,6 +402,9 @@ function Show-ConfigurationSummary {
         $Config.FailedDelayMinSeconds,
         $Config.FailedDelayMaxSeconds,
         $Config.MaxConsecutiveFailures)
+    Write-Host ("多话题调度     : 准备输入 {0} 个网址，每个连续 {1} 条" -f
+        $Config.TopicUrlCount,
+        $Config.CommentsPerTopic)
     Write-Host ("空闲活动       : 光标{0}，滚轮{1}，每组间隔 {2}-{3} 秒" -f
         $mouseState,
         $scrollState,
@@ -421,7 +424,7 @@ function Show-ConfigurationSummary {
     Write-Host '[7] 识图等待与结果确认'
     Write-Host '[8] CMD 覆盖层'
     Write-Host '[9] 编辑评论（在 CMD 内操作）'
-    Write-Host '[10] 目标网址与窗口识别'
+    Write-Host '[10] 多话题、网址与窗口识别'
     Write-Host '[11] 页面控件 Automation ID'
     Write-Host '[12] 回复表单与错误文字'
     Write-Host '[13] 识图输入控件'
@@ -636,6 +639,16 @@ $config = Read-WorkflowConfig
             continue mainMenu
         }
         '10' {
+            $topicUrlCount = Read-IntegerValue `
+                -Label '启动时准备输入的网址数量' `
+                -Current $config.TopicUrlCount `
+                -Minimum 1 `
+                -Maximum 100
+            $commentsPerTopic = Read-IntegerValue `
+                -Label '每个话题连续发送的评论数量' `
+                -Current $config.CommentsPerTopic `
+                -Minimum 1 `
+                -Maximum 500
             $topicUrl = Read-UrlValue -Current $config.TopicUrl
             $targetTitle = Read-TextValue `
                 -Label '目标浏览器窗口标题关键词（留空自动选择）' `
@@ -653,6 +666,8 @@ $config = Read-WorkflowConfig
                 -Label '浏览器地址栏 Automation ID' `
                 -Current $config.AddressBarAutomationId `
                 -AllowEmpty $false
+            Set-ConfigValue -Config $config -Name 'TopicUrlCount' -Value $topicUrlCount
+            Set-ConfigValue -Config $config -Name 'CommentsPerTopic' -Value $commentsPerTopic
             Set-ConfigValue -Config $config -Name 'TopicUrl' -Value $topicUrl
             Set-ConfigValue -Config $config -Name 'TargetWindowTitleLike' -Value $targetTitle
             Set-ConfigValue -Config $config -Name 'RecognizerWindowTitleLike' -Value $recognizerTitle
