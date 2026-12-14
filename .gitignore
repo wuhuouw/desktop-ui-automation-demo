@@ -1,0 +1,15 @@
+# Runtime records
+Records/progress.json
+Records/reply.log
+*.log
+*.tmp
+
+# Local screenshots and test artifacts
+*.png
+*.jpg
+*.jpeg
+
+# Local overrides
+Config/local.*
+Config/comments.txt
+Config/recent-topics.json
